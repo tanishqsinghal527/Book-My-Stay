@@ -1,0 +1,9 @@
+{
+  "/page": "app/page.js",
+  "/search/page": "app/search/page.js",
+  "/dashboard/user/page": "app/dashboard/user/page.js",
+  "/dashboard/host/page": "app/dashboard/host/page.js",
+  "/login/page": "app/login/page.js",
+  "/host/properties/[propertyId]/page": "app/host/properties/[propertyId]/page.js",
+  "/host/properties/new/page": "app/host/properties/new/page.js"
+}

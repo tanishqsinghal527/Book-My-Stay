@@ -1,0 +1,32 @@
+package com.airbnb.airbnb.Util;
+
+import com.airbnb.airbnb.Entities.AmenityEntity;
+import com.airbnb.airbnb.Enums.AmenityTypeEnums;
+import com.airbnb.airbnb.Exceptions.Exception.InvalidException;
+import com.airbnb.airbnb.Exceptions.Exception.MisMatchException;
+import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.util.List;
+
+@Service
+public class PropertyUtil {
+
+    public void checkLicenceExpiryDate(LocalDate expiryDate){
+        if(expiryDate.isBefore(LocalDate.now())){
+            throw new InvalidException("Invalid Expiry Date of Licence");
+        }
+    }
+
+    public void checkAmenity(List<AmenityEntity> amenities, int size, AmenityTypeEnums type){
+        if(amenities.isEmpty() || amenities.size()!=size){
+            throw new NotFoundException("Either Amenity don't exist in the db or Amenity Mismatch Happened");
+        }
+        for(AmenityEntity amenity:amenities){
+            if(amenity.getAmenityType()!=type){
+                throw new MisMatchException("you select room amenity ");
+            }
+        }
+    }
+}

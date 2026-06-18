@@ -1,0 +1,16 @@
+package com.airbnb.airbnb.Enums;
+
+public enum RoomStepsEnums {
+    ADD_NEW_ROOM,
+    ADD_ROOM_ACCOMMODATION,
+    ADD_ROOM_AMENITIES,
+    ADD_ROOM_BASIC_DETAILS,
+    ADD_ROOM_IMAGES,
+    ADD_ROOM_PRICES,
+    ADD_ROOM_TYPE,
+    CANCEL_ROOM_REGISTRATION,
+    DELETE_ROOM,
+    MARK_ROOM_STEP,
+    PLAN_NEXT_ROOM_STEP,
+    CHECK_STEP
+}

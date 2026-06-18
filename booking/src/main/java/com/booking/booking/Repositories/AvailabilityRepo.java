@@ -1,0 +1,57 @@
+package com.booking.booking.Repositories;
+
+import com.booking.booking.Entities.AvailabilityEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+@Repository
+public interface AvailabilityRepo extends JpaRepository<AvailabilityEntity, UUID> {
+
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left > 0"
+            , nativeQuery = true)
+    List<AvailabilityEntity> findAvailableDates(@Param("roomId") UUID roomId);
+
+
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left = 0 "
+            , nativeQuery = true)
+    List<AvailabilityEntity> findBookedDates(@Param("roomId") UUID roomId);
+
+    @Query(value = "SELECT * FROM availability where room_id= :roomId AND date BETWEEN :checkInDate AND " +
+            ":checkOutDate And date != :checkOutDate AND no_of_rooms_left=0",nativeQuery = true)
+    List<AvailabilityEntity> findBookedSlots(@Param("roomId") UUID roomId,
+                                             @Param("checkInDate") LocalDate checkInDate,
+                                             @Param("checkOutDate") LocalDate checkOutDate);
+
+
+    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left - 1 WHERE room_id = :roomId AND " +
+            "date >= :checkInDate AND date < :checkOutDate AND no_of_rooms_left > 0",nativeQuery = true)
+    @Modifying
+    Long reserveInventory(@Param("roomId") UUID roomId,
+                                       @Param("checkInDate") LocalDate checkInDate,
+                                       @Param("checkOutDate") LocalDate checkOutDate);
+
+    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left + 1 WHERE room_id = :roomId " +
+            "AND date >= :checkInDate AND date < :checkOutDate",nativeQuery = true)
+    @Modifying
+    Long releaseReservation(@Param("roomId") UUID roomId,
+                            @Param("checkInDate") LocalDate checkInDate,
+                            @Param("checkOutDate") LocalDate checkOutDate);
+
+    AvailabilityEntity findByRoomIdAndDate(UUID roomId,LocalDate date);
+
+
+    @Modifying
+    @Query(value = "INSERT INTO availability (id, created_at, updated_at, room_id, date, no_of_rooms_left) " +
+            "SELECT UUID_TO_BIN(UUID()), CURDATE(), CURDATE(), ar.room_id, :date, ar.total_no_of_rooms FROM available_rooms ar " +
+            "WHERE ar.active_status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM availability a WHERE a.room_id = ar.room_id" +
+            " AND a.date = :date)"
+            , nativeQuery = true)
+    void updateAvailability(@Param("date") LocalDate date);
+}
