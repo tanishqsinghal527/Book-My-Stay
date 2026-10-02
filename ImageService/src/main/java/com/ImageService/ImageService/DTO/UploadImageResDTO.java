@@ -1,5 +1,6 @@
 package com.ImageService.ImageService.DTO;
 
+import com.ImageService.ImageService.Enums.UploadTypeEnum;
 import lombok.*;
 
 @Getter
@@ -12,4 +13,5 @@ public class UploadImageResDTO {
     public String imageUrl;
 
     public String publicId;
+
 }

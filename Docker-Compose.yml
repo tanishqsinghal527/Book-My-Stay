@@ -1,0 +1,29 @@
+version: "3"
+networks:
+  communication-chanel:
+    driver: bridge
+services:
+  Auth-Service:
+    build: ./authService
+    networks:
+      - communication-channel
+    ports:
+      - 3000:8080
+  Catalogue-Service:
+    build: ./catalogueService
+    networks:
+      - communication-channel
+    ports:
+      - 3001:8081
+  Booking-Service:
+    build: ./bookingService
+    networks:
+      - communication-channel
+    ports:
+      - 3002:8082
+  Image-Service:
+    build: ./imageService
+    networks:
+      - communication-channel
+    ports:
+      - 3003:8083

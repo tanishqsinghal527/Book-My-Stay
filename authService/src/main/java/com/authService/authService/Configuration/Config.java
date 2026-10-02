@@ -55,7 +55,7 @@ public class Config {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/becomeHost").authenticated()
                         // admin-only
                         .requestMatchers(HttpMethod.PATCH, "/api/v1//roles/remove","/api/v1/roles/assign").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.GET,"/api/v1/bookings/calculate").permitAll()
+                        .requestMatchers(HttpMethod.POST,"/api/v1/bookings/calculate").permitAll()
 
                         .requestMatchers(HttpMethod.GET,"/api/v1/catalogue/public/properties/feed","/api/v1/catalogue/public/properties/*",
                                 "/api/v1/catalogue/public/properties/search").permitAll()
