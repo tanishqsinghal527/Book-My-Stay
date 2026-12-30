@@ -104,8 +104,6 @@ public class RoomModifyService implements IRoomModifyService {
         HashMap<String,Object> context=new HashMap<>();
         context.put("roomId",roomId);
         context.put("pricePerNight",dto.getPricePerNight());
-        context.put("isHourlyStayAvailable",dto.getHourlyStayAvailable());
-        context.put("pricePerHour",dto.getPricePerHour());
         context.put("hostId",hostId);
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_PRICES);
@@ -118,6 +116,7 @@ public class RoomModifyService implements IRoomModifyService {
     public String cancelRoomRegistration(UUID hostId,UUID registrationId){
         HashMap<String,Object> map=new HashMap<>();
         map.put("registrationId",registrationId);
+        map.put("hostId",hostId);
         IRoomSteps cancelRegistrationObj=roomStepObj.get(RoomStepsEnums.CANCEL_ROOM_REGISTRATION);
         String isCancelled=cancelRegistrationObj.execute(map);
         if(isCancelled.equals("false")){

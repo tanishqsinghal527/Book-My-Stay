@@ -62,6 +62,7 @@ public class AddImagesStep implements IStep {
             PropertyImageEntity entity=PropertyImageEntity.builder()
                     .propertyImageUrl(propertyImageURL.getImageUrl())
                     .publicId(propertyImageURL.getPublicId())
+                    .property(property)
                     .build();
             propertyImages.add(entity);
         }

@@ -55,8 +55,8 @@ public class KafkaProducer {
 
     public void deleteImagesPublisher(String publicId){
         try{
-            log.info("adding event to changeAvailabilityStatusPublisher");
-            kafkaTemplate.send(AddPropertyKafkaConfig.DELETE_ROOM_FROM_AVAILABILITY_TOPIC,publicId);
+            log.info("");
+            kafkaTemplate.send(AddPropertyKafkaConfig.DELETE_IMAGE_FROM_CLOUDINARY_TOPIC,publicId);
         }catch (Exception e){
             e.printStackTrace();
         }

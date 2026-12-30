@@ -37,7 +37,7 @@ public class KafkaConsumer {
         try {
             BookingServiceKafkaEvent event=objectMapper.readValue(payload, BookingServiceKafkaEvent.class);
             log.info("delete from avail event consumed {}",payload);
-//            bookingServiceGateway.deleteRoomFromAvailability(event);
+            bookingServiceGateway.deleteRoomFromAvailability(event);
         }catch (Exception e){
             e.printStackTrace();
         }
@@ -50,7 +50,7 @@ public class KafkaConsumer {
         try {
             BookingServiceKafkaEvent event=objectMapper.readValue(payload, BookingServiceKafkaEvent.class);
             log.info("add to avail event consumed {}",payload);
-//            bookingServiceGateway.addRoomsForAvailability(event);
+            bookingServiceGateway.addRoomsForAvailability(event);
         }catch (Exception e){
             e.printStackTrace();
         }
@@ -63,22 +63,18 @@ public class KafkaConsumer {
         try {
             BookingServiceKafkaEvent event=objectMapper.readValue(payload, BookingServiceKafkaEvent.class);
             log.info("change avail event consumed {}",payload);
-//            bookingServiceGateway.changeAvailabilityStatus(event.getRoomId(),event.getRoomActiveStatus());
+            bookingServiceGateway.changeAvailabilityStatus(event);
         }catch (Exception e){
             e.printStackTrace();
         }
     }
 
-    @KafkaListener(topics = AddPropertyKafkaConfig.CLOUDINARY_DELETE_TOPIC,
+    @KafkaListener(topics = AddPropertyKafkaConfig.DELETE_IMAGE_FROM_CLOUDINARY_TOPIC,
             groupId = AddPropertyKafkaConfig.CLOUDINARY_DELETE_GROUP_ID,
             containerFactory = "deleteImagesKafkaListenerContainerFactory")
     public void deleteImagesConsumeEvent(String publicId) {
-        try {
-            BookingServiceKafkaEvent event=objectMapper.readValue(publicId, BookingServiceKafkaEvent.class);
-            log.info("change avail event consumed {}",publicId);
-//            add gateway to image service
-        }catch (Exception e){
-            e.printStackTrace();
-        }
+        log.info("implement consumer for deleting image");
+//           TODO: add gateway to image service
+
     }
 }

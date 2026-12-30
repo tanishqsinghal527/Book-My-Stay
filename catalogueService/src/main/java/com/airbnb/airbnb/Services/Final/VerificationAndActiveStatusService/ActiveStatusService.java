@@ -145,6 +145,7 @@ public class ActiveStatusService implements IActiveStatusService {
                 .pricePerNight(room.getPricePerNight())
                 .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                 .roomActiveStatus(room.getActiveStatusEnums())
+                .roomVerificationStatus(room.getRoomVerificationStatus())
                 .build();
         kafkaProducer.addRoomsForAvailabilityPublisher(event);
     }

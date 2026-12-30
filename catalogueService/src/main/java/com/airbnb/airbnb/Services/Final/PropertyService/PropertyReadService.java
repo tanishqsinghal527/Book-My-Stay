@@ -131,12 +131,13 @@ public class PropertyReadService implements IPropertyReadService {
         }
         log.info("cache miss for property with id:"+propertyId);
         PropertyEntity property1=propertyRepository.findById(propertyId).orElse(null);
-        log.info("property details are {} {}",property1.getPropertyStatus(),property1.getPropertyVerificationStatus());
+
         if(property1==null || property1.getPropertyVerificationStatus()!=VerificationStatusEnums.VERIFIED
                 || property1.getPropertyStatus()!= ActiveStatusEnums.ACTIVE){
             log.info("hi i am here");
             return null;
         }
+        log.info("property details are {} {}",property1.getPropertyStatus(),property1.getPropertyVerificationStatus());
         addToKafka(property1);
         //TODO: get hostName
         return userMapper.toUserPropertyDTO(property1);

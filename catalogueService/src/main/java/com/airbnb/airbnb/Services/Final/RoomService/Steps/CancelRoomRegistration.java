@@ -39,7 +39,7 @@ public class CancelRoomRegistration implements IRoomSteps {
         UUID hostId=(UUID) context.get("hostId");
         RoomEntity room=roomRepository.findById(registrationId)
                 .orElseThrow(()->new NotFoundException("room with registrationId : "+registrationId+"not found"));
-        if(room.getProperty().getHostId().equals(hostId)){
+        if(!room.getProperty().getHostId().equals(hostId)){
             throw new AccessDeniedException("You are not authorise to access this room");
         }
 

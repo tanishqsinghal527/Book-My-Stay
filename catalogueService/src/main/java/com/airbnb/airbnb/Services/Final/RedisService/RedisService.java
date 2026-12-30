@@ -55,7 +55,10 @@ public class RedisService implements IRedisService {
         log.info("property deleted with id: "+propertyId+": "+isDeleted);
     }
 
-    @Scheduled(cron = "0 1 0 * * *") // cron means at 12:01 AM generate feed
+    @Scheduled(  // cron means at 12:01 AM generate feed
+            cron = "0 1 0 * * *",
+            zone = "Asia/Kolkata"
+    )
     private void generateFeed(){
         List<PropertyEntity> properties=propertyRepository.findTopRatedVerifiedActiveProperties();
         List<RedisFeedDTO> feedDTO=new ArrayList<>();

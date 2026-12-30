@@ -38,9 +38,10 @@ public class AddPropertyKafkaConfig {
 
     public  static final String CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_GROUP_ID="change-status-group";
 
-    public static  final String CLOUDINARY_DELETE_TOPIC="delete-image-topic";
+    public static  final String DELETE_IMAGE_FROM_CLOUDINARY_TOPIC="delete-image-topic";
 
     public static final String CLOUDINARY_DELETE_GROUP_ID="delete-image-group";
+
 
     @Bean
     public RedisConnectionFactory connectionFactory(){

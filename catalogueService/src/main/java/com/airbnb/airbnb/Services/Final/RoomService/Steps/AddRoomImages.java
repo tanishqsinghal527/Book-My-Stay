@@ -49,6 +49,7 @@ public class AddRoomImages implements IRoomSteps{
             images.add(RoomImageEntity.builder()
                             .roomImageUrl(roomImageReqDTO.getImageUrl())
                             .publicId(roomImageReqDTO.getPublicId())
+                            .room(room)
                     .build());
         }
         if(room.getRoomImagesURL()==null){
