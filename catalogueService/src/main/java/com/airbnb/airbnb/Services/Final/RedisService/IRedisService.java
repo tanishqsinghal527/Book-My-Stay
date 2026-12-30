@@ -15,4 +15,8 @@ public interface IRedisService {
     public void deletePropertyById(UUID propertyId);
 
     public List<RedisFeedDTO> getFeed();
+
+    public void invalidateFeed();
+
+    public void generateFeed();
 }

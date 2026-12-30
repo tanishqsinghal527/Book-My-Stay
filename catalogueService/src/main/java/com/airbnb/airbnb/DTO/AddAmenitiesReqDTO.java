@@ -16,5 +16,5 @@ public class AddAmenitiesReqDTO {
 
     @NotNull
     @Size(min = 3)
-    private List<UUID> amenityIds;
+    private List<@NotNull(message = "amenityId cannot be null") UUID> amenityIds;
 }

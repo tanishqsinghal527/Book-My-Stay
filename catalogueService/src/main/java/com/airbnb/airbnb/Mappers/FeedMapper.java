@@ -14,12 +14,15 @@ public class FeedMapper implements IFeedMapper{
 
     @Override
     public RedisFeedDTO toRedisFeedDTO(PropertyEntity property){
-        double pricePerNight=getPricePerNight(property.getRooms());
-        String state=null;
-        String city=null;
-        if(property.getAddress()!=null){
-            state=property.getAddress().getState();
-            city=property.getAddress().getCity();
+        Double pricePerNight = getPricePerNight(property.getRooms());
+        if (pricePerNight == null) {
+            return null;
+        }
+        String state = null;
+        String city = null;
+        if (property.getAddress() != null) {
+            state = property.getAddress().getState();
+            city = property.getAddress().getCity();
         }
         return RedisFeedDTO.builder()
                 .propertyId(property.getId())
@@ -34,16 +37,21 @@ public class FeedMapper implements IFeedMapper{
                 .propertyStatus(property.getPropertyStatus())
                 .build();
     }
-    public double getPricePerNight(List<RoomEntity> rooms){
-        if(rooms==null || rooms.isEmpty()){
-            return 0.0;
+
+    public Double getPricePerNight(List<RoomEntity> rooms) {
+        if (rooms == null || rooms.isEmpty()) {
+            return null;
         }
-        double pricePerNight=Double.MAX_VALUE;
-        for(RoomEntity room : rooms){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE){
-                pricePerNight=Math.min(pricePerNight,room.getPricePerNight());
+        Double pricePerNight = null;
+        for (RoomEntity room : rooms) {
+            if (room.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
+                if (pricePerNight == null || room.getPricePerNight() < pricePerNight) {
+                    pricePerNight = room.getPricePerNight();
+                }
             }
         }
-        return pricePerNight==Double.MAX_VALUE ? 0.0 : pricePerNight;
+        return pricePerNight;
     }
 }

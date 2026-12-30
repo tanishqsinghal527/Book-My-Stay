@@ -119,10 +119,7 @@ public class PropertyModifyService implements IPropertyModifyService{
         map.put("registrationId",registrationId);
         map.put("hostId",hostId);
         IStep cancelRegistrationObj=propertyStepObject.get("CANCEL_REGISTRATION");
-        boolean isCancelled=cancelRegistrationObj.execute(map);
-        if(!isCancelled){
-            return "Registration already completed. So can't cancel it.";
-        }
+        cancelRegistrationObj.execute(map);
         return "Registration Cancelled Successfully";
     }
 

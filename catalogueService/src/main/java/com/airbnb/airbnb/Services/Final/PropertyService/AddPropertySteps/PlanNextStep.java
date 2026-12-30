@@ -24,11 +24,24 @@ public class PlanNextStep implements IStep {
     @Override
     @Transactional
     public boolean execute(HashMap<String, Object> map) {
-        RegistrationStepEnums nextRegistrationStepEnum=getNextPropertyStep(RegistrationStepEnums
+        RegistrationStepEnums nextRegistrationStepEnum = getNextPropertyStep(RegistrationStepEnums
                 .valueOf(map.get("currStepName").toString()));
-        UUID hostId=(UUID)(map.get("hostId"));
-        UUID propertyId=(UUID)(map.get("propertyId"));
-        RegistrationStepStatusEntity nextRegistrationStep=RegistrationStepStatusEntity.builder()
+        if (nextRegistrationStepEnum == null) {
+            return true;
+        }
+        UUID hostId = (UUID) map.get("hostId");
+        UUID propertyId = (UUID) map.get("propertyId");
+        boolean exists = registrationStepStatusRepository
+                .findByRegistrationTypeAndRegistrationIdAndRegistrationStepAndClassifierId(
+                        RegistrationTypeEnums.PROPERTY,
+                        propertyId,
+                        nextRegistrationStepEnum,
+                        hostId)
+                .isPresent();
+        if (exists) {
+            return true;
+        }
+        RegistrationStepStatusEntity nextRegistrationStep = RegistrationStepStatusEntity.builder()
                 .classifierTypeEnums(ClassifierTypeEnums.HOST)
                 .classifierId(hostId)
                 .registrationType(RegistrationTypeEnums.PROPERTY)

@@ -97,50 +97,67 @@ public class PropertyReadService implements IPropertyReadService {
 
     @Override
     public UserDetailedPropertyDTO getPropertyByIdForUser(UUID propertyId) {
-        RedisPropertyDetailedDTO property=getRedisPropertyDetailsById(propertyId);
-       //TODO: get hostName
-        if(property !=null){
-            log.info("cache hit");
-            return userMapper.toUserDetailedPropertyDTO(property,"hostName");
+        RedisPropertyDetailedDTO property = getRedisPropertyDetailsById(propertyId);
+        if (property != null) {
+            boolean eligible = property.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED
+                    && property.getPropertyStatus() == ActiveStatusEnums.ACTIVE
+                    && property.getRooms() != null
+                    && property.getRooms().stream().anyMatch(r ->
+                    r.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                            && r.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                            && r.getPricePerNight() > 0);
+            if (eligible) {
+                log.info("cache hit for property {}", propertyId);
+                return userMapper.toUserDetailedPropertyDTO(property, null);
+            }
+            redisService.deletePropertyById(propertyId);
         }
-        log.info("Cache miss");
-        PropertyEntity property1=propertyRepository.findById(propertyId)
-                .orElseThrow(()->new NotFoundException("Property with id: "+propertyId+" not found"));
-        if(property1.getPropertyVerificationStatus()!=VerificationStatusEnums.VERIFIED || property1.getPropertyStatus()!= ActiveStatusEnums.ACTIVE){
-            throw  new NotFoundException("Property not exist for booking");
+        log.info("cache miss for property {}", propertyId);
+        PropertyEntity property1 = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found"));
+        if (property1.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || property1.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
+            throw new NotFoundException("Property not exist for booking");
         }
         addToKafka(property1);
-        //TODO: get hostName
-       return userMapper.toUserDetailedPropertyDTO(property1,"hostname");
+        return userMapper.toUserDetailedPropertyDTO(property1, null);
     }
 
-    private void addToKafka(PropertyEntity property){
-        if(property.getPropertyStatus()== ActiveStatusEnums.ACTIVE && property.getPropertyVerificationStatus()== VerificationStatusEnums.VERIFIED){
-            log.info("adding property with id: "+property.getId()+" to kafka ");
-            kafkaProducer.addToRedisPublisher(property.getId());
+    private void addToKafka(PropertyEntity property) {
+        if (property.getPropertyStatus() == ActiveStatusEnums.ACTIVE
+                && property.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED) {
+            try {
+                kafkaProducer.addToRedisPublisher(property.getId());
+            } catch (Exception e) {
+                log.warn("Failed to enqueue cache warm event for property {}: {}", property.getId(), e.getMessage());
+            }
         }
     }
 
-    // UserPropertyDTO for dashboard will either come in search property or in field, so no need to make separate method
-    private UserPropertyDTO userPropertyDTO(UUID propertyId){
-        RedisPropertyDetailedDTO property=getRedisPropertyDetailsById(propertyId);
-        //TODO: get hostName
-        if(property !=null){
-            log.info("cache hit for property with id: "+property.getPropertyId());
-            return userMapper.toUserPropertyDTO(property);
+    private UserPropertyDTO userPropertyDTO(UUID propertyId) {
+        RedisPropertyDetailedDTO property = getRedisPropertyDetailsById(propertyId);
+        if (property != null) {
+            if (property.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED
+                    && property.getPropertyStatus() == ActiveStatusEnums.ACTIVE) {
+                UserPropertyDTO mapped = userMapper.toUserPropertyDTO(property);
+                if (mapped != null) {
+                    return mapped;
+                }
+            }
+            redisService.deletePropertyById(propertyId);
         }
-        log.info("cache miss for property with id:"+propertyId);
-        PropertyEntity property1=propertyRepository.findById(propertyId).orElse(null);
-
-        if(property1==null || property1.getPropertyVerificationStatus()!=VerificationStatusEnums.VERIFIED
-                || property1.getPropertyStatus()!= ActiveStatusEnums.ACTIVE){
-            log.info("hi i am here");
+        PropertyEntity property1 = propertyRepository.findById(propertyId).orElse(null);
+        if (property1 == null
+                || property1.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || property1.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
             return null;
         }
-        log.info("property details are {} {}",property1.getPropertyStatus(),property1.getPropertyVerificationStatus());
+        UserPropertyDTO mapped = userMapper.toUserPropertyDTO(property1);
+        if (mapped == null) {
+            return null;
+        }
         addToKafka(property1);
-        //TODO: get hostName
-        return userMapper.toUserPropertyDTO(property1);
+        return mapped;
     }
 
     @Override

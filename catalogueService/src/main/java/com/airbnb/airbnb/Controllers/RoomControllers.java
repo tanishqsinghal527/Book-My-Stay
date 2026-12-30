@@ -34,7 +34,7 @@ public class RoomControllers {
 
 
     @PostMapping("/properties/{propertyId}/rooms")
-    public ResponseEntity<AddRoomResDTO> addNewRoom(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId, @RequestBody AddRoomTypeReqDTO dto){
+    public ResponseEntity<AddRoomResDTO> addNewRoom(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId, @Valid @RequestBody AddRoomTypeReqDTO dto){
         AddRoomResDTO res= roomAddService.addNewRoom(hostId,propertyId,dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(res);
     }

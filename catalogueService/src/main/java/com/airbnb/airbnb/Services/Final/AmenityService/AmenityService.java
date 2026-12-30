@@ -3,15 +3,21 @@ package com.airbnb.airbnb.Services.Final.AmenityService;
 import com.airbnb.airbnb.DTO.AmenityResDTO;
 import com.airbnb.airbnb.DTO.GetAllAmenitiesResDTO;
 import com.airbnb.airbnb.Entities.AmenityEntity;
+import com.airbnb.airbnb.Entities.PropertyAmenitiesEntity;
+import com.airbnb.airbnb.Entities.RoomAmenitiesEntity;
 import com.airbnb.airbnb.Enums.AmenityTypeEnums;
+import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import com.airbnb.airbnb.Repository.WriteRepositories.AmenityRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -20,6 +26,7 @@ import java.util.UUID;
 public class AmenityService implements IAmenityService {
 
     private final AmenityRepository amenityRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public GetAllAmenitiesResDTO getAllRoomAmenities() {
@@ -79,9 +86,27 @@ public class AmenityService implements IAmenityService {
     @Override
     @Transactional
     public String deleteAmenity(UUID amenityId) {
-        AmenityEntity amenity=amenityRepository.findById( amenityId)
-                .orElseThrow(()-> new NotFoundException("Amenity with id: "+amenityId+" not found"));
+        AmenityEntity amenity = amenityRepository.findById(amenityId)
+                .orElseThrow(() -> new NotFoundException("Amenity with id: " + amenityId + " not found"));
+        Set<UUID> affectedPropertyIds = new LinkedHashSet<>();
+        if (amenity.getPropertyAmenities() != null) {
+            for (PropertyAmenitiesEntity pa : amenity.getPropertyAmenities()) {
+                if (pa.getProperty() != null && pa.getProperty().getId() != null) {
+                    affectedPropertyIds.add(pa.getProperty().getId());
+                }
+            }
+        }
+        if (amenity.getRoomAmenities() != null) {
+            for (RoomAmenitiesEntity ra : amenity.getRoomAmenities()) {
+                if (ra.getRoom() != null && ra.getRoom().getProperty() != null && ra.getRoom().getProperty().getId() != null) {
+                    affectedPropertyIds.add(ra.getRoom().getProperty().getId());
+                }
+            }
+        }
         amenityRepository.delete(amenity);
+        for (UUID propertyId : affectedPropertyIds) {
+            eventPublisher.publishEvent(new PropertyCacheSyncEvent(propertyId, false, false));
+        }
         return "Amenity Deleted Successfully";
     }
 

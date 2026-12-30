@@ -38,7 +38,7 @@ public class AddRoomAmenities implements IRoomSteps{
             throw new AccessDeniedException("You are not authorise to add new room to this property");
         }
         List<AmenityEntity> amenities =amenityRepository.findAllById(amenityIds);
-        propertyUtil.checkAmenity(amenities, amenityIds.size(), AmenityTypeEnums.ROOM_AMENITY);
+        propertyUtil.checkAmenity(amenities, amenityIds, AmenityTypeEnums.ROOM_AMENITY);
         List<RoomAmenitiesEntity> roomAmenitiesEntities=new ArrayList<>();
         for(AmenityEntity amenity:amenities){
             roomAmenitiesEntities.add(

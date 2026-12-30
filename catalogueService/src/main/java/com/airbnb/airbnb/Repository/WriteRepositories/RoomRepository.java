@@ -15,12 +15,18 @@ import java.util.UUID;
 @Repository
 public interface RoomRepository extends JpaRepository<RoomEntity, UUID> {
 
-    @Modifying
-    @Query(value = "UPDATE Room SET active_status_enums = 'INACTIVE' where property_id = :propertyId",nativeQuery = true)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE RoomEntity r SET r.activeStatusEnums = com.airbnb.airbnb.Enums.ActiveStatusEnums.INACTIVE WHERE r.property.id = :propertyId")
     int updateRoomStatusToInactiveByPropertyId(@Param("propertyId") UUID propertyId);
 
-    @Query(value = "SELECT id from Room where property_id= :propertyId",nativeQuery = true)
+    @Query("SELECT r.id FROM RoomEntity r WHERE r.property.id = :propertyId")
     List<UUID> getRoomIdByPropertyId(@Param("propertyId") UUID propertyId);
 
     Optional<RoomEntity> findByRoomTypeAndPropertyId(RoomTypeEnums roomType, UUID propertyId);
+
+    @Query("SELECT COUNT(r) > 0 FROM RoomEntity r " +
+            "LEFT JOIN r.roomImagesURL img " +
+            "WHERE r.roomThumbnailImagePublicId = :publicId " +
+            "OR img.publicId = :publicId")
+    boolean existsByImagePublicId(@Param("publicId") String publicId);
 }

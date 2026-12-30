@@ -70,29 +70,29 @@ public class PropertyController {
 
 //    MODIFY PROPERTY
     @PatchMapping("/properties/{propertyId}/type")
-    public ResponseEntity<?> modifyPropertyType(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@RequestBody AddPropertyTypeReqDTO dto){
+    public ResponseEntity<?> modifyPropertyType(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@Valid @RequestBody AddPropertyTypeReqDTO dto){
         return ResponseEntity.ok().body(propertyModifyService.modifyPropertyType(hostId,propertyId,dto));
     }
 
     @PatchMapping("/properties/{propertyId}/basic-details")
-    public ResponseEntity<?> modifyPropertyBasicDetails(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@RequestBody AddPropertyBasicDetailsReqDTO dto){
+    public ResponseEntity<?> modifyPropertyBasicDetails(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@Valid @RequestBody AddPropertyBasicDetailsReqDTO dto){
         return ResponseEntity.ok().body(propertyModifyService.modifyPropertyBasicDetails(hostId,propertyId,dto));
 
     }
 
     @PatchMapping("/properties/{propertyId}/address")
-    public ResponseEntity<?> modifyPropertyAddress(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@RequestBody AddAddressReqDTO dto){
+    public ResponseEntity<?> modifyPropertyAddress(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@Valid @RequestBody AddAddressReqDTO dto){
         return ResponseEntity.ok().body(propertyModifyService.modifyPropertyAddress(hostId,propertyId,dto));
     }
 
     @PatchMapping("/properties/{propertyId}/amenities")
-    public ResponseEntity<?> modifyPropertyAmenities(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@RequestBody AddAmenitiesReqDTO dto){
+    public ResponseEntity<?> modifyPropertyAmenities(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@Valid @RequestBody AddAmenitiesReqDTO dto){
         return ResponseEntity.ok().body(propertyModifyService.modifyPropertyAmenities(hostId,propertyId,dto));
 
     }
 
     @PatchMapping("/properties/{propertyId}/images")
-    public ResponseEntity<?> modifyPropertyImages(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@RequestBody AddPropertyImagesReqDTO dto){
+    public ResponseEntity<?> modifyPropertyImages(@RequestHeader("x-user-id") UUID hostId,@PathVariable UUID propertyId,@Valid @RequestBody AddPropertyImagesReqDTO dto){
         return ResponseEntity.ok().body(propertyModifyService.modifyPropertyImages(hostId,propertyId,dto));
 
     }
@@ -145,7 +145,6 @@ public class PropertyController {
         return propertyReadService.getPropertyByIdForUser(propertyId);
     }
 
-    // check this search property api too
     @GetMapping("/public/properties/search")
     public List<UserPropertyDTO> searchProperty(@RequestParam(value = "propertyType",required = false)  PropertyTypeEnums propertyType,
                                                 @RequestParam(value = "state",required = false)  String state,
@@ -153,6 +152,12 @@ public class PropertyController {
                                                 @RequestParam(value = "maxPricePerNight",required = false) Double maxPricePerNight,
                                                 @RequestParam(value = "searchTerm",required = false) String searchTerm,
                                                 @RequestParam(value = "pageNumber",required = false,defaultValue = "0")int pageNumber){
+        if (pageNumber < 0) {
+            throw new IllegalArgumentException("pageNumber must be greater than or equal to 0");
+        }
+        if (maxPricePerNight != null && maxPricePerNight <= 0) {
+            throw new IllegalArgumentException("maxPricePerNight must be greater than 0");
+        }
         SearchPropertyDTO dto=SearchPropertyDTO.builder()
                 .propertyType(propertyType)
                 .state(state)
@@ -164,7 +169,6 @@ public class PropertyController {
         return propertyReadService.searchProperty(dto);
     }
 
-    // TODO: URL MISMATCH - bookingService calls GET /api/catalogue/properties/{propertyId}/interservice instead of /api/v1/catalogue/internal/properties/{propertyId}
     @GetMapping("/internal/properties/{propertyId}")
     public InterservicePropertyDTO getPropertyByIdForInterserviceCommunication(@PathVariable UUID propertyId){
         return propertyReadService.getPropertyByIdForInterserviceCommunication(propertyId);

@@ -15,31 +15,36 @@ public class ElasticSearchMapper implements IElasticSearchMapper{
     public ElasticSearchDocument toElasticSearchDocument(PropertyEntity property){
         List<String> propertyAmenities=new ArrayList<>();
         List<String> roomAmenities=new ArrayList<>();
-        double startingPricePerNight=0.0;
-        List<String> roomDescriptions=new ArrayList<>();
-        if(property.getPropertyAmenities()!=null){
-            for(PropertyAmenitiesEntity amenities:property.getPropertyAmenities()){
-                if(amenities.getAmenity()!=null){
+        Double startingPricePerNight = null;
+        List<String> roomDescriptions = new ArrayList<>();
+        if (property.getPropertyAmenities() != null) {
+            for (PropertyAmenitiesEntity amenities : property.getPropertyAmenities()) {
+                if (amenities.getAmenity() != null) {
                     propertyAmenities.add(amenities.getAmenity().getAmenityName());
                 }
             }
         }
-        if(property.getRooms()!=null){
-            for(RoomEntity room:property.getRooms()){
-                if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
-                    if (startingPricePerNight == 0.0 || startingPricePerNight > room.getPricePerNight()) {
+        if (property.getRooms() != null) {
+            for (RoomEntity room : property.getRooms()) {
+                if (room.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                        && room.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                        && room.getPricePerNight() > 0) {
+                    if (startingPricePerNight == null || startingPricePerNight > room.getPricePerNight()) {
                         startingPricePerNight = room.getPricePerNight();
                     }
                     roomDescriptions.add(room.getRoomDescription());
-                    if(room.getRoomAmenities()!=null){
+                    if (room.getRoomAmenities() != null) {
                         for (RoomAmenitiesEntity amenities : room.getRoomAmenities()) {
-                            if(amenities.getAmenity()!=null){
+                            if (amenities.getAmenity() != null) {
                                 roomAmenities.add(amenities.getAmenity().getAmenityName());
                             }
                         }
                     }
                 }
             }
+        }
+        if (startingPricePerNight == null) {
+            return null;
         }
         String state=property.getAddress()!=null ? property.getAddress().getState() : null;
         String city=property.getAddress()!=null ? property.getAddress().getCity() : null;

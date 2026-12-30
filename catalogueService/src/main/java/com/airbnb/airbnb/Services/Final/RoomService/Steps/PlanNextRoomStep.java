@@ -20,10 +20,23 @@ public class PlanNextRoomStep implements IRoomSteps{
     @Transactional
     @Override
     public String execute(HashMap<String, Object> context) {
-        RegistrationStepEnums nextRegistrationStepEnum=getNextRoomStep((RegistrationStepEnums)context.get("currStepName"));
-        UUID roomId=(UUID)(context.get("roomId"));
-        UUID propertyId=(UUID)(context.get("propertyId"));
-        RegistrationStepStatusEntity nextRegistrationStep=RegistrationStepStatusEntity.builder()
+        RegistrationStepEnums nextRegistrationStepEnum = getNextRoomStep((RegistrationStepEnums) context.get("currStepName"));
+        if (nextRegistrationStepEnum == null) {
+            return "";
+        }
+        UUID roomId = (UUID) context.get("roomId");
+        UUID propertyId = (UUID) context.get("propertyId");
+        boolean exists = registrationStepStatusRepository
+                .findByRegistrationTypeAndRegistrationIdAndRegistrationStepAndClassifierId(
+                        RegistrationTypeEnums.ROOM,
+                        roomId,
+                        nextRegistrationStepEnum,
+                        propertyId)
+                .isPresent();
+        if (exists) {
+            return "";
+        }
+        RegistrationStepStatusEntity nextRegistrationStep = RegistrationStepStatusEntity.builder()
                 .classifierTypeEnums(ClassifierTypeEnums.PROPERTY)
                 .classifierId(propertyId)
                 .registrationType(RegistrationTypeEnums.ROOM)

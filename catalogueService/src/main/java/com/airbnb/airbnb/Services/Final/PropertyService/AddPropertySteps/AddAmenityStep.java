@@ -39,7 +39,7 @@ public class AddAmenityStep implements IStep {
             throw new AccessDeniedException("You are not authorise to access this property");
         }
         List<AmenityEntity> amenities =amenityRepository.findAllById(amenityIds);
-        propertyUtil.checkAmenity(amenities, amenityIds.size(), AmenityTypeEnums.PROPERTY_AMENITY);
+        propertyUtil.checkAmenity(amenities, amenityIds, AmenityTypeEnums.PROPERTY_AMENITY);
         List<PropertyAmenitiesEntity> propertyAmenitiesEntities=new ArrayList<>();
         for(AmenityEntity amenity:amenities){
             propertyAmenitiesEntities.add(PropertyAmenitiesEntity.builder()

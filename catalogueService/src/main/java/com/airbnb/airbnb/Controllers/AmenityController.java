@@ -2,8 +2,8 @@ package com.airbnb.airbnb.Controllers;
 
 import com.airbnb.airbnb.DTO.AddNewAmenityReqDTO;
 import com.airbnb.airbnb.DTO.GetAllAmenitiesResDTO;
-import com.airbnb.airbnb.Enums.AmenityTypeEnums;
 import com.airbnb.airbnb.Services.Final.AmenityService.IAmenityService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,7 +18,7 @@ public class AmenityController {
 
 
     @PostMapping("/amenities")
-    public String addAmenity(@RequestBody AddNewAmenityReqDTO dto){
+    public String addAmenity(@Valid @RequestBody AddNewAmenityReqDTO dto){
         return amenityService.addAmenity(dto.getAmenityName(),dto.getAmenityType());
     }
 

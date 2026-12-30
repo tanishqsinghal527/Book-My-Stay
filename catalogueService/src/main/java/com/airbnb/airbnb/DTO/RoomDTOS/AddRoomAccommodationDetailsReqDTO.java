@@ -1,7 +1,7 @@
 package com.airbnb.airbnb.DTO.RoomDTOS;
 
-import jakarta.persistence.Column;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.*;
 
 
@@ -15,10 +15,9 @@ public class AddRoomAccommodationDetailsReqDTO {
     @Positive
     private int maxAdults;
 
-
-    @Positive
+    @PositiveOrZero
     private int maxChildren;
 
-    @Positive
+    @PositiveOrZero
     private int maxInfants;
 }

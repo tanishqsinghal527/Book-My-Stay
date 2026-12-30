@@ -1,6 +1,8 @@
 package com.airbnb.airbnb.DTO.RoomDTOS;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 
@@ -13,12 +15,13 @@ import java.util.List;
 @Setter
 public class AddRoomImagesReqDTO {
 
-    @Size(min = 3,message = "minimum 3 images are required")
-    private List<RoomImageReqDTO> roomImagesURL;
+    @NotNull(message = "room images are required")
+    @Size(min = 3, message = "minimum 3 images are required")
+    private List<@NotNull @Valid RoomImageReqDTO> roomImagesURL;
 
-    @NotBlank
+    @NotBlank(message = "roomThumbnailImageURL is required")
     private String roomThumbnailImageURL;
 
+    @NotBlank(message = "roomThumbnailImagePublicId is required")
     private String roomThumbnailImagePublicId;
-
 }

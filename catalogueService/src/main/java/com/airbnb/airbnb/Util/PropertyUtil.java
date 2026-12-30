@@ -8,7 +8,9 @@ import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class PropertyUtil {
@@ -17,6 +19,16 @@ public class PropertyUtil {
         if(expiryDate==null || expiryDate.isBefore(LocalDate.now())){
             throw new InvalidException("Invalid Expiry Date of Licence");
         }
+    }
+
+    public void checkAmenity(List<AmenityEntity> amenities, List<UUID> requestedAmenityIds, AmenityTypeEnums type){
+        if (requestedAmenityIds == null || requestedAmenityIds.isEmpty()) {
+            throw new InvalidException("Amenity IDs are required");
+        }
+        if (new HashSet<>(requestedAmenityIds).size() != requestedAmenityIds.size()) {
+            throw new InvalidException("Duplicate amenity IDs are not allowed");
+        }
+        checkAmenity(amenities, requestedAmenityIds.size(), type);
     }
 
     public void checkAmenity(List<AmenityEntity> amenities, int size, AmenityTypeEnums type){

@@ -7,8 +7,7 @@ import retrofit2.http.*;
 
 public interface IBookingGateway {
 
-    // TODO: WRONG URL - bookingService AvailabilityController maps DELETE /api/v1/bookings/internal/availability/rooms/ (with trailing slash)
-    @HTTP(method = "DELETE", path = "/api/v1/bookings/internal/availability/rooms", hasBody = true)
+    @HTTP(method = "DELETE", path = "/api/v1/bookings/internal/availability/rooms/", hasBody = true)
     public Call<ResponseBody> deleteRoomFromAvailability(@Body BookingServiceKafkaEvent event);
 
 

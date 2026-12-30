@@ -3,7 +3,8 @@ package com.airbnb.airbnb.Services.Final.RedisService;
 import com.airbnb.airbnb.DTO.RedisDTOS.RedisFeedDTO;
 import com.airbnb.airbnb.DTO.RedisDTOS.RedisPropertyDetailedDTO;
 import com.airbnb.airbnb.Entities.PropertyEntity;
-import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
+import com.airbnb.airbnb.Enums.ActiveStatusEnums;
+import com.airbnb.airbnb.Enums.VerificationStatusEnums;
 import com.airbnb.airbnb.Mappers.IFeedMapper;
 import com.airbnb.airbnb.Mappers.IRedisMapper;
 import com.airbnb.airbnb.Repository.ReadRepositories.IRedisReadRepository;
@@ -11,6 +12,7 @@ import com.airbnb.airbnb.Repository.ReadRepositories.IRedisWriteRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,52 +26,89 @@ import java.util.UUID;
 @Slf4j
 public class RedisService implements IRedisService {
 
+    private static final int FEED_LIMIT = 20;
+
     private final IRedisReadRepository redisReadRepository;
     private final IRedisWriteRepository redisWriteRepository;
     private final PropertyRepository propertyRepository;
     private final IRedisMapper redisMapper;
     private final IFeedMapper feedMapper;
+    private final Object feedLock = new Object();
 
-
-    // if no property found in redis than it returns null
     @Override
-    public RedisPropertyDetailedDTO getPropertyById(UUID propertyId){
+    public RedisPropertyDetailedDTO getPropertyById(UUID propertyId) {
         return redisReadRepository.findPropertyById(propertyId);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     @Override
-    public void writeByPropertyId(UUID propertyId){
-        PropertyEntity property=propertyRepository.findById(propertyId)
-                .orElseThrow(()->new NotFoundException("Property Not found..."));
-        RedisPropertyDetailedDTO dto=redisMapper.toRedisPropertyDetailedDTO(property);
+    public void writeByPropertyId(UUID propertyId) {
+        PropertyEntity property = propertyRepository.findById(propertyId).orElse(null);
+        if (property == null
+                || property.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || property.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
+            log.info("Skipping cache write for ineligible or deleted property {}; evicting cache entry", propertyId);
+            redisWriteRepository.deletePropertyById(propertyId);
+            return;
+        }
+        RedisPropertyDetailedDTO dto = redisMapper.toRedisPropertyDetailedDTO(property);
+        if (dto == null || dto.getRooms() == null || dto.getRooms().isEmpty()) {
+            log.info("Skipping cache write for property {} with no active verified rooms; evicting cache entry", propertyId);
+            redisWriteRepository.deletePropertyById(propertyId);
+            return;
+        }
         redisWriteRepository.writePropertyDetailedDTO(dto);
     }
 
-    // if property is not in redis than it will return false and not throw any error.
-    @Transactional
     @Override
-    public void deletePropertyById(UUID propertyId){
-        log.info("deleting property");
-        boolean isDeleted=redisWriteRepository.deletePropertyById(propertyId);
-        log.info("property deleted with id: "+propertyId+": "+isDeleted);
+    public void deletePropertyById(UUID propertyId) {
+        boolean isDeleted = redisWriteRepository.deletePropertyById(propertyId);
+        log.info("Redis cache evicted for property {}: {}", propertyId, isDeleted);
+    }
+
+    @Override
+    public void invalidateFeed() {
+        redisWriteRepository.invalidateFeed();
     }
 
     @Scheduled(  // cron means at 12:01 AM generate feed
             cron = "0 1 0 * * *",
             zone = "Asia/Kolkata"
     )
-    public void generateFeed(){
-        List<PropertyEntity> properties=propertyRepository.findTopRatedVerifiedActiveProperties();
-        List<RedisFeedDTO> feedDTO=new ArrayList<>();
-        for(PropertyEntity property : properties){
-            RedisFeedDTO dto=feedMapper.toRedisFeedDTO(property);
-            feedDTO.add(dto);
-        }
+    @Override
+    @Transactional(readOnly = true)
+    public void generateFeed() {
+        List<RedisFeedDTO> feedDTO = buildFeedFromDatabase();
         redisWriteRepository.saveFeed(feedDTO);
     }
 
-    public List<RedisFeedDTO> getFeed(){
-        return redisReadRepository.getFeed();
+    private List<RedisFeedDTO> buildFeedFromDatabase() {
+        List<PropertyEntity> properties = propertyRepository.findTopRatedVerifiedActiveProperties(PageRequest.of(0, FEED_LIMIT));
+        List<RedisFeedDTO> feedDTO = new ArrayList<>();
+        for (PropertyEntity property : properties) {
+            RedisFeedDTO dto = feedMapper.toRedisFeedDTO(property);
+            if (dto != null) {
+                feedDTO.add(dto);
+            }
+        }
+        return feedDTO;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RedisFeedDTO> getFeed() {
+        List<RedisFeedDTO> cached = redisReadRepository.getFeed();
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (feedLock) {
+            cached = redisReadRepository.getFeed();
+            if (cached != null) {
+                return cached;
+            }
+            List<RedisFeedDTO> regenerated = buildFeedFromDatabase();
+            redisWriteRepository.saveFeed(regenerated);
+            return regenerated;
+        }
     }
 }

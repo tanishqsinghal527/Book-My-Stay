@@ -8,12 +8,20 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 import java.util.UUID;
 
 @Entity
+@Table(name = "registration_step_status_entity", uniqueConstraints = {
+        @UniqueConstraint(
+                name = "uk_reg_step",
+                columnNames = {"registration_type", "registration_id", "registration_step", "classifier_id"}
+        )
+})
 @Getter
 @Setter
 @AllArgsConstructor

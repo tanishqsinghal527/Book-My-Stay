@@ -70,19 +70,28 @@ public class UserMapper implements IUserMapper {
     }
 
     @Override
-    public UserPropertyDTO toUserPropertyDTO(RedisPropertyDetailedDTO dto){
-        double pricePerNight=Double.MAX_VALUE;
-        for(RedisDetailedRoomDTO room:dto.getRooms()){
-            pricePerNight=Math.min(pricePerNight,room.getPricePerNight());
+    public UserPropertyDTO toUserPropertyDTO(RedisPropertyDetailedDTO dto) {
+        if (dto == null || dto.getRooms() == null || dto.getRooms().isEmpty()) {
+            return null;
         }
-        if(pricePerNight==Double.MAX_VALUE){
-            pricePerNight=0.0;
+        Double pricePerNight = null;
+        for (RedisDetailedRoomDTO room : dto.getRooms()) {
+            if (room.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
+                if (pricePerNight == null || room.getPricePerNight() < pricePerNight) {
+                    pricePerNight = room.getPricePerNight();
+                }
+            }
         }
-        String state=null;
-        String city=null;
-        if(dto.getAddress()!=null){
-            state=dto.getAddress().getState();
-            city=dto.getAddress().getCity();
+        if (pricePerNight == null) {
+            return null;
+        }
+        String state = null;
+        String city = null;
+        if (dto.getAddress() != null) {
+            state = dto.getAddress().getState();
+            city = dto.getAddress().getCity();
         }
         return UserPropertyDTO.builder()
                 .propertyId(dto.getPropertyId())
@@ -163,21 +172,28 @@ public class UserMapper implements IUserMapper {
     }
 
     @Override
-    public UserPropertyDTO toUserPropertyDTO(PropertyEntity property){
-        double pricePerNight=Double.MAX_VALUE;
-        for(RoomEntity room:property.getRooms()){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
-                pricePerNight = Math.min(pricePerNight, room.getPricePerNight());
+    public UserPropertyDTO toUserPropertyDTO(PropertyEntity property) {
+        if (property == null || property.getRooms() == null || property.getRooms().isEmpty()) {
+            return null;
+        }
+        Double pricePerNight = null;
+        for (RoomEntity room : property.getRooms()) {
+            if (room.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
+                if (pricePerNight == null || room.getPricePerNight() < pricePerNight) {
+                    pricePerNight = room.getPricePerNight();
+                }
             }
         }
-        if(pricePerNight==Double.MAX_VALUE){
-            pricePerNight=0.0;
+        if (pricePerNight == null) {
+            return null;
         }
-        String state=null;
-        String city=null;
-        if(property.getAddress()!=null){
-            state=property.getAddress().getState();
-            city=property.getAddress().getCity();
+        String state = null;
+        String city = null;
+        if (property.getAddress() != null) {
+            state = property.getAddress().getState();
+            city = property.getAddress().getCity();
         }
         return UserPropertyDTO.builder()
                 .propertyId(property.getId())

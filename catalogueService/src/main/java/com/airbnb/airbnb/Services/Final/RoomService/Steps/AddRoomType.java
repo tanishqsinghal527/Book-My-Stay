@@ -3,7 +3,7 @@ package com.airbnb.airbnb.Services.Final.RoomService.Steps;
 import com.airbnb.airbnb.Entities.RoomEntity;
 import com.airbnb.airbnb.Enums.RoomTypeEnums;
 import com.airbnb.airbnb.Exceptions.Exception.AccessDeniedException;
-import com.airbnb.airbnb.Exceptions.Exception.InvalidException;
+import com.airbnb.airbnb.Exceptions.Exception.ConflictException;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +33,7 @@ public class AddRoomType implements IRoomSteps{
         if(room.getRoomType()!=roomType && room.getProperty()!=null){
             RoomEntity existing=roomRepository.findByRoomTypeAndPropertyId(roomType, room.getProperty().getId()).orElse(null);
             if(existing!=null && !existing.getId().equals(room.getId())){
-                throw new InvalidException("room with type: "+roomType+" already exist for propertyId: "+room.getProperty().getId());
+                throw new ConflictException("room with type: "+roomType+" already exist for propertyId: "+room.getProperty().getId());
             }
         }
         room.setRoomType(roomType);

@@ -12,4 +12,8 @@ public class ValidateImageReqDTO {
     private String imageUrl;
 
     private String publicId;
+
+    private String uploadId;
+
+    private String uploadType;
 }

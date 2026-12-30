@@ -4,7 +4,7 @@ import com.airbnb.airbnb.Entities.PropertyEntity;
 import com.airbnb.airbnb.Entities.RoomEntity;
 import com.airbnb.airbnb.Enums.RoomTypeEnums;
 import com.airbnb.airbnb.Exceptions.Exception.AccessDeniedException;
-import com.airbnb.airbnb.Exceptions.Exception.InvalidException;
+import com.airbnb.airbnb.Exceptions.Exception.ConflictException;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
@@ -35,7 +35,7 @@ public class AddNewRoomStep implements IRoomSteps{
         RoomTypeEnums roomType=RoomTypeEnums.valueOf(context.get("roomType").toString());
         RoomEntity room=roomRepository.findByRoomTypeAndPropertyId(roomType,propertyId).orElse(null);
         if(room!=null){
-            throw new InvalidException("room with type: "+roomType+" already exist for propertyId: "+propertyId);
+            throw new ConflictException("room with type: "+roomType+" already exist for propertyId: "+propertyId);
         }
          room=RoomEntity.builder()
                 .property(property)

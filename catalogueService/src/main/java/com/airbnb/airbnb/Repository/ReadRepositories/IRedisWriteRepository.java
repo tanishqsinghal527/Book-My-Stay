@@ -13,4 +13,6 @@ public interface IRedisWriteRepository {
     public boolean deletePropertyById(UUID propertyId);
 
     public void saveFeed(List<RedisFeedDTO> feed);
-    }
+
+    public void invalidateFeed();
+}

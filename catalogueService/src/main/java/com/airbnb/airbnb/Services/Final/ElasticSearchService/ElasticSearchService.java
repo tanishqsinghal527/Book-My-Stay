@@ -34,31 +34,48 @@ public class ElasticSearchService implements IElasticSearchService {
     private final ElasticSearchMapper elasticSearchMapper;
     private final ElasticsearchOperations elasticsearchOperations;
 
-    @Transactional
+    @Transactional(readOnly = true)
     @Override
-    public void addPropertyById(UUID propertyId){
-        PropertyEntity property=propertyRepository.findById(propertyId)
-                .orElseThrow(()->new NotFoundException("Property with id: "+propertyId+" not found"));
-        if(property.getPropertyVerificationStatus()!= VerificationStatusEnums.VERIFIED || property.getPropertyStatus()!= ActiveStatusEnums.ACTIVE){
-            log.info("property not available for search");
+    public void addPropertyById(UUID propertyId) {
+        upsertPropertyById(propertyId);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public void upsertPropertyById(UUID propertyId) {
+        PropertyEntity property = propertyRepository.findById(propertyId).orElse(null);
+        if (property == null
+                || property.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || property.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
+            log.info("Property {} not eligible for search; removing from Elasticsearch", propertyId);
+            elasticSearchRepository.deleteById(propertyId);
             return;
         }
-        ElasticSearchDocument document=elasticSearchMapper.toElasticSearchDocument(property);
+        ElasticSearchDocument document = elasticSearchMapper.toElasticSearchDocument(property);
+        if (document == null) {
+            log.info("Property {} has no eligible active verified rooms; removing from Elasticsearch", propertyId);
+            elasticSearchRepository.deleteById(propertyId);
+            return;
+        }
         elasticSearchRepository.save(document);
-        log.info("HI "+" "+document.getRoomDescriptions()+" "+document.getPropertyType());
-        log.info("Added property to elastic search Successfully");
+        log.info("Upserted property {} in Elasticsearch successfully", propertyId);
     }
 
-    @Transactional
     @Override
-    public void deletePropertyById(UUID propertyId){
+    public void deletePropertyById(UUID propertyId) {
         elasticSearchRepository.deleteById(propertyId);
-        log.info("deleted property from elastic search Successfully");
+        log.info("Deleted property {} from Elasticsearch successfully", propertyId);
     }
 
     @Override
-    public List<UUID> searchProperty(SearchPropertyDTO dto){
-        NativeQuery nativeQuery=buildSearchQuery(dto);
+    public List<UUID> searchProperty(SearchPropertyDTO dto) {
+        if (dto.getPageNumber() < 0) {
+            throw new IllegalArgumentException("pageNumber must be greater than or equal to 0");
+        }
+        if (dto.getMaxPricePerNight() != null && dto.getMaxPricePerNight() <= 0) {
+            throw new IllegalArgumentException("maxPricePerNight must be greater than 0");
+        }
+        NativeQuery nativeQuery = buildSearchQuery(dto);
         log.info(nativeQuery.toString());
         SearchHits<ElasticSearchDocument> documents=elasticsearchOperations.search(nativeQuery,ElasticSearchDocument.class);
         List<UUID> propertyIds=new ArrayList<>();
@@ -133,8 +150,16 @@ public class ElasticSearchService implements IElasticSearchService {
             boolQuery.must(searchQuery.build()._toQuery());
         }
 
+        // Exclude documents without a valid positive starting price
+        boolQuery.filter(f -> f.range(r -> r
+                .number(n -> n
+                        .field("startingPricePerNight")
+                        .gt(0.0)
+                )
+        ));
+
         // PRICE PER NIGHT RANGE
-        if(dto.getMaxPricePerNight() != null) {
+        if (dto.getMaxPricePerNight() != null) {
 
             boolQuery.filter(f -> f.range(r -> r
                     .number(n -> n

@@ -9,6 +9,8 @@ public interface IElasticSearchService {
 
     public void addPropertyById(UUID propertyId);
 
+    public void upsertPropertyById(UUID propertyId);
+
     public void deletePropertyById(UUID propertyId);
 
     public List<UUID> searchProperty(SearchPropertyDTO dto);

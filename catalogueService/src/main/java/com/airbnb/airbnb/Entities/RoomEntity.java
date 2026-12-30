@@ -14,7 +14,9 @@ import java.util.List;
 @SuperBuilder
 @AllArgsConstructor
 @NoArgsConstructor
-@Table(name = "Room")
+@Table(name = "Room", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_room_property_type", columnNames = {"property_id", "room_type"})
+})
 @Entity
 
 public class RoomEntity extends BaseEntity{
