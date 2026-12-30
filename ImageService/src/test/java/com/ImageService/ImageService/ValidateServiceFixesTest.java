@@ -69,4 +69,37 @@ class ValidateServiceFixesTest {
                         .multipartFile(pdfFile)
                         .build()));
     }
+
+    @Test
+    void rejectsNonActiveImagesAndSpoofedImageBytes() {
+        ImageRepo repo = mock(ImageRepo.class);
+        ValidateService validateService = new ValidateService(repo);
+        ImageEntity deleting = ImageEntity.builder()
+                .publicId("pub-del")
+                .imageUrl("https://res.cloudinary.com/demo/image/upload/pub-del.png")
+                .uploadId("prop-1")
+                .uploadType(UploadTypeEnum.PROPERTY)
+                .status(com.ImageService.ImageService.Enums.ImageStatusEnum.DELETE_PENDING)
+                .build();
+        when(repo.findByPublicId("pub-del")).thenReturn(deleting);
+        assertFalse(validateService.valideImageUrlAndPublicid(
+                deleting.getImageUrl(), "pub-del", "prop-1", UploadTypeEnum.PROPERTY).isExist());
+
+        com.ImageService.ImageService.Service.ImageService imageService =
+                new com.ImageService.ImageService.Service.ImageService(
+                        mock(com.cloudinary.Cloudinary.class),
+                        mock(com.ImageService.ImageService.Utility.IImageUtility.class),
+                        repo);
+
+        // Claimed image/jpeg with plain text payload must be rejected by ImageIO inspection (I02)
+        org.springframework.mock.web.MockMultipartFile fakeJpg =
+                new org.springframework.mock.web.MockMultipartFile(
+                        "file", "fake.jpg", "image/jpeg", "not-actually-an-image".getBytes());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                imageService.uploadImage(com.ImageService.ImageService.DTO.UploadImageReqDTO.builder()
+                        .uploadId(" prop-1 ")
+                        .uploadType(UploadTypeEnum.PROPERTY)
+                        .multipartFile(fakeJpg)
+                        .build()));
+    }
 }

@@ -41,6 +41,7 @@ public class VerificationService implements IVerificationService {
         }
 
         property.setPropertyVerificationStatus(status);
+        property.bumpVersion();
         propertyRepository.save(property);
         if(status!=VerificationStatusEnums.VERIFIED){
             activeStatusService.updatePropertyStatus(property.getHostId(),propertyId, ActiveStatusEnums.INACTIVE);
@@ -60,6 +61,10 @@ public class VerificationService implements IVerificationService {
             return "room already: "+verificationStatus;
         }
         room.setRoomVerificationStatus(verificationStatus);
+        if (room.getProperty() != null) {
+            room.getProperty().bumpVersion();
+            propertyRepository.save(room.getProperty());
+        }
         roomRepository.save(room);
         if(verificationStatus!= VerificationStatusEnums.VERIFIED){
             activeStatusService.changeRoomActiveStatusByRoomId(room.getProperty().getHostId(),roomId,ActiveStatusEnums.INACTIVE);

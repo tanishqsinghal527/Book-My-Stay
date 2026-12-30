@@ -6,7 +6,6 @@ import com.airbnb.airbnb.Entities.PropertyEntity;
 import com.airbnb.airbnb.Entities.RoomEntity;
 import com.airbnb.airbnb.Enums.RegistrationStatusEnums;
 import com.airbnb.airbnb.Events.OutboxService;
-import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
 import com.airbnb.airbnb.Exceptions.Exception.AccessDeniedException;
 import com.airbnb.airbnb.Exceptions.Exception.InvalidException;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
@@ -15,7 +14,6 @@ import com.airbnb.airbnb.Services.Final.ImageCleanupService;
 import com.airbnb.airbnb.Services.Final.RegistrationStepStatusService.IRegistrationStepStatusService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,7 +28,6 @@ public class DeleteProperty implements IStep {
     private final IRegistrationStepStatusService registrationStepStatusService;
     private final OutboxService outboxService;
     private final ImageCleanupService imageCleanupService;
-    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -55,12 +52,13 @@ public class DeleteProperty implements IStep {
             outboxService.enqueueImageDeletion(publicId);
         }
         deleteRoomFromAvailabilityProduceEvent(propertyId, rooms);
-        eventPublisher.publishEvent(new PropertyCacheSyncEvent(propertyId, true, true));
+        outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, property.getDataVersion());
         return true;
     }
 
     private void deleteRoomFromAvailabilityProduceEvent(UUID propertyId, List<RoomEntity> rooms) {
         for (RoomEntity room : rooms) {
+            long nextVersion = room.nextRoomVersion();
             BookingServiceKafkaEvent event = BookingServiceKafkaEvent.builder()
                     .propertyId(propertyId)
                     .roomId(room.getId())
@@ -76,6 +74,7 @@ public class DeleteProperty implements IStep {
                     .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                     .roomActiveStatus(room.getActiveStatusEnums())
                     .roomVerificationStatus(room.getRoomVerificationStatus())
+                    .roomVersion(nextVersion)
                     .build();
             outboxService.enqueueBookingEvent(AddPropertyKafkaConfig.DELETE_ROOM_FROM_AVAILABILITY_TOPIC, event);
             log.info("Enqueued delete-room event for roomId={}", room.getId());

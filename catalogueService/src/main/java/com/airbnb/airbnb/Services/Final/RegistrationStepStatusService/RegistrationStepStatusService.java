@@ -76,6 +76,21 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
         return RegistrationStepEnums.ALL_STEPS_COMPLETED;
     }
 
+    private RegistrationStatusEnums resolveStatusFromSteps(List<RegistrationStepStatusEntity> steps) {
+        boolean hasIncomplete = false;
+        for (RegistrationStepStatusEntity entity : steps) {
+            // Strict precedence: CANCELLED overrides any IN_PROGRESS/NOT_STARTED/COMPLETED rows (C09)
+            if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.CANCELLED) {
+                return RegistrationStatusEnums.CANCELLED;
+            }
+            if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.IN_PROGRESS
+                    || entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.NOT_STARTED) {
+                hasIncomplete = true;
+            }
+        }
+        return hasIncomplete ? RegistrationStatusEnums.NOT_COMPLETED : RegistrationStatusEnums.COMPLETED;
+    }
+
     @Override
     public RegistrationStatusEnums getRegistrationStatusEnums(UUID registrationId) {
         List<RegistrationStepStatusEntity> registrationStepStatus = registrationStepStatusRepository
@@ -83,15 +98,26 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
         if (registrationStepStatus == null || registrationStepStatus.isEmpty()) {
             throw new NotFoundException("registration for id: " + registrationId + " has not started yet");
         }
-        for (RegistrationStepStatusEntity entity : registrationStepStatus) {
-            if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.CANCELLED) {
-                return RegistrationStatusEnums.CANCELLED;
-            }
-            if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.IN_PROGRESS
-                    || entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.NOT_STARTED) {
-                return RegistrationStatusEnums.NOT_COMPLETED;
+        return resolveStatusFromSteps(registrationStepStatus);
+    }
+
+    @Override
+    public Map<UUID, RegistrationStatusEnums> getRegistrationStatusesByIds(java.util.Collection<UUID> registrationIds) {
+        Map<UUID, RegistrationStatusEnums> result = new java.util.HashMap<>();
+        if (registrationIds == null || registrationIds.isEmpty()) {
+            return result;
+        }
+        List<RegistrationStepStatusEntity> allSteps = registrationStepStatusRepository.findByRegistrationIdIn(registrationIds);
+        Map<UUID, List<RegistrationStepStatusEntity>> grouped = new java.util.HashMap<>();
+        for (RegistrationStepStatusEntity step : allSteps) {
+            grouped.computeIfAbsent(step.getRegistrationId(), k -> new java.util.ArrayList<>()).add(step);
+        }
+        for (UUID id : registrationIds) {
+            List<RegistrationStepStatusEntity> steps = grouped.get(id);
+            if (steps != null && !steps.isEmpty()) {
+                result.put(id, resolveStatusFromSteps(steps));
             }
         }
-        return RegistrationStatusEnums.COMPLETED;
+        return result;
     }
 }

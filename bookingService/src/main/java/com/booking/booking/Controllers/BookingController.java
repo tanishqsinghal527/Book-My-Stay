@@ -28,9 +28,10 @@ public class BookingController {
     // user creates a booking
     @PostMapping
     public ReserveResDTO createBooking(@RequestHeader("x-user-id") UUID guestId,
+                                       @RequestHeader(value = "x-idempotency-key", required = false) String idempotencyKey,
                                        @RequestBody ReserveReqDTO dto){
 
-        return bookingService.createBooking(guestId,dto);
+        return bookingService.createBooking(guestId, dto, idempotencyKey);
     }
 
 

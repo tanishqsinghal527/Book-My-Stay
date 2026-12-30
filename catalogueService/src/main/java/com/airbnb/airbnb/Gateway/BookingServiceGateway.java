@@ -43,11 +43,15 @@ public class BookingServiceGateway implements IBookingServiceGateway {
             String errorBody = response.errorBody() != null ? response.errorBody().string() : "";
             int status = response.code();
             log.error("BookingService {} failed with HTTP {}: {}", operation, status, errorBody);
+            if (status == 409) {
+                throw new com.airbnb.airbnb.Exceptions.Exception.ConflictException(
+                        "BookingService conflict during " + operation + ": " + errorBody);
+            }
             if (status >= 400 && status < 500 && status != 408 && status != 429) {
                 throw new NonRetryableEventException("BookingService rejected " + operation + " (HTTP " + status + "): " + errorBody);
             }
             throw new DownstreamServiceException("BookingService failed during " + operation + " (HTTP " + status + ")");
-        } catch (NonRetryableEventException | DownstreamServiceException e) {
+        } catch (com.airbnb.airbnb.Exceptions.Exception.ConflictException | NonRetryableEventException | DownstreamServiceException e) {
             throw e;
         } catch (Exception e) {
             log.error("Error calling BookingService for {}", operation, e);

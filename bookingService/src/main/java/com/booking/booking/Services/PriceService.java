@@ -3,11 +3,14 @@ package com.booking.booking.Services;
 import com.booking.booking.DTO.*;
 import com.booking.booking.DTO.ReserveResDTO.PriceDTO;
 import com.booking.booking.Enums.RoomTypeEnums;
-import com.booking.booking.Gateway.IGateway;
+import com.booking.booking.Exceptions.InvalidBookingException;
+import com.booking.booking.Services.BookingService.BookingRequestValidator;
 import com.booking.booking.Util.IPriceUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -18,50 +21,52 @@ public class PriceService implements IPriceService {
 
     private final IPriceUtil priceUtil;
     private final IPropertyService propertyService;
+    private final BookingRequestValidator requestValidator;
 
     @Override
-    public PriceCalculationResDTO calculateBookingPrice(PriceCalculationReqDTO dto){
-        HashSet<UUID> requestedRoomsMap=new HashSet<>();
-        for(RoomPriceCalculationReqDTO room : dto.getRooms()){
-            requestedRoomsMap.add(room.getRoomId());
+    public PriceCalculationResDTO calculateBookingPrice(PriceCalculationReqDTO dto) {
+        if (dto == null || dto.getPropertyId() == null || dto.getRooms() == null || dto.getRooms().isEmpty()) {
+            throw new InvalidBookingException("propertyId and at least one room are required");
         }
-        PropertyResDTO property=propertyService.findPropertyById(dto.getPropertyId());
-        HashMap<UUID, RoomResDTO> validatedRoomsMap=propertyService.validateAndGetRequestedRooms(requestedRoomsMap,property.getRooms());
-        List<PriceDTO> priceDetails=new ArrayList<>();
-        double totalAccommodationCost=0.0;
-        double totalGstAmount=0.0;
+        HashSet<UUID> requestedRoomIds = new HashSet<>();
+        for (RoomPriceCalculationReqDTO room : dto.getRooms()) {
+            if (room == null || room.getRoomId() == null) {
+                throw new InvalidBookingException("roomId is required");
+            }
+            if (!requestedRoomIds.add(room.getRoomId())) {
+                throw new InvalidBookingException("Duplicate roomId in price calculation request: " + room.getRoomId());
+            }
+        }
+        PropertyResDTO property = propertyService.findPropertyById(dto.getPropertyId());
+        HashMap<UUID, RoomResDTO> validatedRoomsMap = propertyService.validateAndGetRequestedRooms(requestedRoomIds, property.getRooms());
+        List<PriceDTO> priceDetails = new ArrayList<>();
+        BigDecimal totalAccommodationCost = BigDecimal.ZERO;
+        BigDecimal totalGstAmount = BigDecimal.ZERO;
         LocalDate today = LocalDate.now();
         for (RoomPriceCalculationReqDTO requestedRooms : dto.getRooms()) {
             RoomResDTO room = validatedRoomsMap.get(requestedRooms.getRoomId());
-            LocalDate checkInDate = requestedRooms.getCheckInDate();
-            LocalDate checkOutDate = requestedRooms.getCheckOutDate();
-            if (checkInDate == null || checkOutDate == null || checkInDate.isBefore(today) || !checkOutDate.isAfter(checkInDate)) {
-                throw new com.booking.booking.Exceptions.InvalidBookingException("Invalid check-in/check-out date range");
-            }
-            if (requestedRooms.getNoOfRooms() <= 0) {
-                throw new com.booking.booking.Exceptions.InvalidBookingException("noOfRooms must be greater than 0");
-            }
-            if (requestedRooms.getNoOfAdults() <= 0
-                    || requestedRooms.getNoOfChildren() < 0
-                    || requestedRooms.getNoOfInfants() < 0
-                    || requestedRooms.getNoOfAdults() > room.getMaxAdults() * requestedRooms.getNoOfRooms()
-                    || requestedRooms.getNoOfChildren() > room.getMaxChildren() * requestedRooms.getNoOfRooms()
-                    || requestedRooms.getNoOfInfants() > room.getMaxInfants() * requestedRooms.getNoOfRooms()) {
-                throw new com.booking.booking.Exceptions.InvalidBookingException("Guest count exceeds capacity for room " + room.getRoomId());
-            }
-            long totalNights = ChronoUnit.DAYS.between(checkInDate, checkOutDate);
-            PriceDTO priceBreakdown=makePriceDTO(requestedRooms.getRoomId(),room.getRoomType(),requestedRooms.getNoOfRooms(),room.getPricePerNight(),totalNights);
-            totalAccommodationCost+=priceBreakdown.getAccommodationCost();
-            totalGstAmount+=priceBreakdown.getGstAmount();
+            requestValidator.validateRoomStay(
+                    requestedRooms.getCheckInDate(), requestedRooms.getCheckOutDate(),
+                    requestedRooms.getNoOfRooms(), requestedRooms.getNoOfAdults(),
+                    requestedRooms.getNoOfChildren(), requestedRooms.getNoOfInfants(),
+                    room, today);
+            long totalNights = ChronoUnit.DAYS.between(requestedRooms.getCheckInDate(), requestedRooms.getCheckOutDate());
+            PriceDTO priceBreakdown = makePriceDTO(
+                    requestedRooms.getRoomId(), room.getRoomType(), requestedRooms.getNoOfRooms(),
+                    room.getPricePerNight(), totalNights);
+            totalAccommodationCost = totalAccommodationCost.add(BigDecimal.valueOf(priceBreakdown.getAccommodationCost()));
+            totalGstAmount = totalGstAmount.add(BigDecimal.valueOf(priceBreakdown.getGstAmount()));
             priceDetails.add(priceBreakdown);
         }
-        double convenienceFee=priceUtil.getConvenienceFee();
-        double totalPayableAmount=priceUtil.calculateTotalPayableAmount(totalAccommodationCost,totalGstAmount);
+        double accRounded = totalAccommodationCost.setScale(2, RoundingMode.HALF_UP).doubleValue();
+        double gstRounded = totalGstAmount.setScale(2, RoundingMode.HALF_UP).doubleValue();
+        double convenienceFee = priceUtil.getConvenienceFee();
+        double totalPayableAmount = priceUtil.calculateTotalPayableAmount(accRounded, gstRounded);
         return PriceCalculationResDTO.builder()
                 .priceDetails(priceDetails)
-                .totalAccommodationCost(totalAccommodationCost)
+                .totalAccommodationCost(accRounded)
                 .convenienceFee(convenienceFee)
-                .totalGstAmount(totalGstAmount)
+                .totalGstAmount(gstRounded)
                 .totalPayableAmount(totalPayableAmount)
                 .build();
     }
@@ -71,12 +76,12 @@ public class PriceService implements IPriceService {
                                  RoomTypeEnums roomType,
                                  int noOfRooms,
                                  double pricePerNight,
-                                 long totalNights){
-
-        double accommodationCost=priceUtil.calculateAccommodationCost(noOfRooms,pricePerNight,totalNights);
-        double gstPercentage=priceUtil.getGstPercentage(pricePerNight);
-        double gstAmount= priceUtil.calculateGstAmount(accommodationCost,pricePerNight);
-        double roomTotalAmount=priceUtil.calculateRoomTotalAmount(noOfRooms,pricePerNight,totalNights);
+                                 long totalNights) {
+        double accommodationCost = priceUtil.calculateAccommodationCost(noOfRooms, pricePerNight, totalNights);
+        double gstPercentage = priceUtil.getGstPercentage(pricePerNight);
+        double gstAmount = priceUtil.calculateGstAmount(accommodationCost, pricePerNight);
+        double roomTotalAmount = BigDecimal.valueOf(accommodationCost).add(BigDecimal.valueOf(gstAmount))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
         return PriceDTO.builder()
                 .roomId(roomId)
                 .roomType(roomType)
@@ -94,11 +99,10 @@ public class PriceService implements IPriceService {
     public double calculateRefundAmount(int noOfRooms,
                                         double pricePerNight,
                                         long totalNights,
-                                        double gstPercentage){
-        double accommodationAmount=priceUtil.calculateAccommodationCost(noOfRooms,pricePerNight,totalNights);
-        double gstAmount=priceUtil.calculateGstAmountUsingCustomGst(accommodationAmount,gstPercentage);
-        return accommodationAmount+gstAmount;
+                                        double gstPercentage) {
+        double accommodationAmount = priceUtil.calculateAccommodationCost(noOfRooms, pricePerNight, totalNights);
+        double gstAmount = priceUtil.calculateGstAmountUsingCustomGst(accommodationAmount, gstPercentage);
+        return BigDecimal.valueOf(accommodationAmount).add(BigDecimal.valueOf(gstAmount))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
     }
-
-
 }

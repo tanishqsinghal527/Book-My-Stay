@@ -49,8 +49,6 @@ public class Gateway implements IGateway{
                 throw new RuntimeException("CatalogueService unavailable (HTTP " + response.code() + ")");
             }
             return response.body();
-        } catch (EOFException e) {
-            return null;
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {

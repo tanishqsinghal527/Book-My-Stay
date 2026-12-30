@@ -3,8 +3,32 @@ networks:
   communication-channel:
     driver: bridge
 services:
+  redis:
+    image: redis:7-alpine
+    profiles: ["infra"]
+    networks:
+      - communication-channel
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.6
+    profiles: ["infra"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+    networks:
+      - communication-channel
+    ports:
+      - "9200:9200"
   Auth-Service:
     build: ./authService
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       BOOKING_SERVICE_URL: http://Booking-Service:8082
       CATALOGUE_SERVICE_URL: http://Catalogue-Service:8081
@@ -17,6 +41,8 @@ services:
       - "3000:8080"
   Catalogue-Service:
     build: ./catalogueService
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CATALOGUE_DB_URL: ${CATALOGUE_DB_URL:-jdbc:mysql://host.docker.internal:3306/catalogueDb}
       AUTH_SERVICE_URL: http://Auth-Service:8080
@@ -33,6 +59,8 @@ services:
       - "3001:8081"
   Booking-Service:
     build: ./bookingService
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       BOOKING_DB_URL: ${BOOKING_DB_URL:-jdbc:mysql://host.docker.internal:3306/bookingDb}
       CATALOGUE_SERVICE_URL: http://Catalogue-Service:8081
@@ -44,6 +72,10 @@ services:
       - "3002:8082"
   Image-Service:
     build: ./ImageService
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      IMAGE_DB_URL: ${IMAGE_DB_URL:-jdbc:mysql://host.docker.internal:3306/imageDb}
     networks:
       - communication-channel
     ports:

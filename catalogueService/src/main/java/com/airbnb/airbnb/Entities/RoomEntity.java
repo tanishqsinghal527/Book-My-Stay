@@ -63,4 +63,24 @@ public class RoomEntity extends BaseEntity{
     @JoinColumn(name = "property_id")
     private PropertyEntity property;
 
+    @Builder.Default
+    @Column(name = "room_version", nullable = false)
+    private Long roomVersion = 0L;
+
+    @Column(name = "confirmed_stock")
+    private Integer confirmedStock;
+
+    @Builder.Default
+    @Column(name = "stock_sync_status", nullable = false, length = 32)
+    private String stockSyncStatus = "SYNCED";
+
+    @Column(name = "last_stock_error", length = 500)
+    private String lastStockError;
+
+    public long nextRoomVersion() {
+        long next = (this.roomVersion == null ? 0L : this.roomVersion) + 1L;
+        this.roomVersion = next;
+        return next;
+    }
+
 }

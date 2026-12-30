@@ -1,8 +1,11 @@
 package com.booking.booking.Services.BookingService.BookingSteps;
 
+import com.booking.booking.Entities.RoomAvailabilityEntity;
+import com.booking.booking.Enums.ActiveStatusEnums;
 import com.booking.booking.Enums.ContextEnums;
 import com.booking.booking.Exceptions.InvalidBookingException;
 import com.booking.booking.Repositories.AvailabilityRepo;
+import com.booking.booking.Repositories.RoomAvailabilityRepo;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +14,7 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -18,6 +22,7 @@ import java.util.UUID;
 public class CheckAvailabilityAndReserveStep implements IStep {
 
     private final AvailabilityRepo availabilityRepo;
+    private final RoomAvailabilityRepo roomAvailabilityRepo;
 
     @Override
     @Transactional
@@ -34,6 +39,12 @@ public class CheckAvailabilityAndReserveStep implements IStep {
         long noOfDays = ChronoUnit.DAYS.between(checkInDate, checkOutDate);
         if (noOfDays <= 0) {
             throw new InvalidBookingException("checkOutDate must be after checkInDate");
+        }
+        // Serialize reservation against deactivation/deletion using the master inventory lock (B10)
+        Optional<RoomAvailabilityEntity> masterOpt = roomAvailabilityRepo.findByRoomIdForUpdate(roomId);
+        if (masterOpt.isEmpty() || masterOpt.get().getActiveStatus() != ActiveStatusEnums.ACTIVE) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return false;
         }
         int rowsUpdated = availabilityRepo.reserveInventory(roomId, checkInDate, checkOutDate, quantity);
         if (rowsUpdated != noOfDays) {

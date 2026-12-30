@@ -23,8 +23,11 @@ public interface BookingRoomsRepo extends JpaRepository<BookingRoomsEntity, UUID
     int updateStayStatusByBookingId(@Param("bookingId") UUID bookingId, @Param("stayStatus") String stayStatus);
 
 
-    @Query("SELECT b FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = 'UPCOMING'")
+    @Query("SELECT b FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = com.booking.booking.Enums.StayStatusEnums.UPCOMING")
     List<BookingRoomsEntity> findUpcomingBookingByRoomId(@Param("roomId") UUID roomId);
 
-    Optional<BookingRoomsEntity> findByBookingIdAndRoomId(UUID bookingId,UUID roomId);
+    @Query("SELECT DISTINCT b.bookingId FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = com.booking.booking.Enums.StayStatusEnums.RESERVED ORDER BY b.bookingId ASC")
+    List<UUID> findReservedBookingIdsByRoomId(@Param("roomId") UUID roomId);
+
+    Optional<BookingRoomsEntity> findByBookingIdAndRoomId(UUID bookingId, UUID roomId);
 }

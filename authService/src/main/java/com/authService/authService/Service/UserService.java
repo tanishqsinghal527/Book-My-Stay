@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -25,7 +26,7 @@ public class UserService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        String normalizedEmail = email != null ? email.trim().toLowerCase() : "";
+        String normalizedEmail = email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
         UserEntity user = userRepo.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new UsernameNotFoundException("User with email: " + normalizedEmail + " not found"));
         List<GrantedAuthority> roles = getRoleList(user.getRoles());

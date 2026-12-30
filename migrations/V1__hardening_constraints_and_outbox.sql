@@ -1,3 +1,10 @@
+-- DEPRECATED: Superseded by per-database migrations under:
+--   migrations/authDb/V1__auth_constraints.sql
+--   migrations/catalogueDb/V1__outbox_and_constraints.sql
+--   migrations/bookingDb/V1__inventory_payment_and_view.sql
+--   migrations/imageDb/V1__image_constraints.sql
+-- Do NOT execute this combined file directly; run the script for each database instead.
+--
 -- Safe non-destructive migrations for Book-My-Stay (MySQL 8+)
 -- Execute per database ONLY after checking for pre-existing duplicate rows.
 

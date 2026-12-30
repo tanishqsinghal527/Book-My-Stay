@@ -32,7 +32,11 @@ public class RoomInventoryTxHelper {
             roomAvailabilityRepo.saveAndFlush(entity);
             return true;
         } catch (DataIntegrityViolationException ex) {
-            return false;
+            String msg = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage().toLowerCase() : "";
+            if (msg.contains("duplicate") || msg.contains("unique") || msg.contains("uk_available_rooms_room_id")) {
+                return false;
+            }
+            throw ex;
         }
     }
 

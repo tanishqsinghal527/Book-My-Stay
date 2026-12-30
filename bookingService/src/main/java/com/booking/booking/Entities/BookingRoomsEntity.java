@@ -55,6 +55,15 @@ public class BookingRoomsEntity extends BaseEntity{
     private double pricePerNight;
     private double gst;
 
+    @jakarta.persistence.Column(name = "line_accommodation_amount", precision = 14, scale = 2)
+    private java.math.BigDecimal lineAccommodationAmount;
+
+    @jakarta.persistence.Column(name = "line_gst_amount", precision = 14, scale = 2)
+    private java.math.BigDecimal lineGstAmount;
+
+    @jakarta.persistence.Column(name = "line_total_amount", precision = 14, scale = 2)
+    private java.math.BigDecimal lineTotalAmount;
+
     @Enumerated(EnumType.STRING)
     @Builder.Default
     private StayStatusEnums stayStatus=StayStatusEnums.RESERVED;

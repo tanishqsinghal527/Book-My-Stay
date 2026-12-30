@@ -3,6 +3,8 @@ package com.booking.booking.Entities;
 import com.booking.booking.Enums.RoomTypeEnums;
 import com.booking.booking.Enums.StayStatusEnums;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
@@ -33,6 +35,7 @@ public class BookingViewEntity {
     private UUID propertyId;
     private UUID roomId;
 
+    @Enumerated(EnumType.STRING)
     private StayStatusEnums stayStatus;
 
     private String propertyName;
@@ -40,6 +43,7 @@ public class BookingViewEntity {
     private String city;
 
     private String roomThumbnailImage;
+    @Enumerated(EnumType.STRING)
     private RoomTypeEnums roomType;
 
     private LocalDate checkInDate;

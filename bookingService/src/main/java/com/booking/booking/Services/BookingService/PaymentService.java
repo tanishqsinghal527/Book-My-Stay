@@ -3,79 +3,116 @@ package com.booking.booking.Services.BookingService;
 import com.booking.booking.DTO.PaymentDTO.ConfirmPaymentReqDTO;
 import com.booking.booking.DTO.PaymentDTO.CreatePaymentOrderResDTO;
 import com.booking.booking.Entities.BookingEntity;
+import com.booking.booking.Entities.BookingRoomsEntity;
+import com.booking.booking.Entities.PaymentAttemptEntity;
+import com.booking.booking.Enums.ActiveStatusEnums;
 import com.booking.booking.Enums.BookingStatusEnums;
 import com.booking.booking.Enums.StayStatusEnums;
 import com.booking.booking.Exceptions.AccessDeniedException;
 import com.booking.booking.Exceptions.InvalidBookingException;
 import com.booking.booking.Exceptions.NotFoundException;
-import com.booking.booking.Repositories.BookingRepo;
-import com.booking.booking.Repositories.BookingRoomsRepo;
-import com.razorpay.Order;
-import com.razorpay.RazorpayClient;
-import com.razorpay.RazorpayException;
-import com.razorpay.Utils;
+import com.booking.booking.Repositories.*;
 import lombok.RequiredArgsConstructor;
-import org.json.JSONObject;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class PaymentService implements IPaymentService {
+
+    private static final String CURRENCY_INR = "INR";
 
     private final BookingRepo bookingRepo;
     private final BookingRoomsRepo bookingRoomsRepo;
-
-    @Value("${razorpay.key.id}")
-    private String razorPayAPIKey;
-
-    @Value("${razorpay.key.secret}")
-    private String razorPaySecret;
-
-    private final String currency1 = "INR";
+    private final PaymentAttemptRepository paymentAttemptRepo;
+    private final RoomAvailabilityRepo roomAvailabilityRepo;
+    private final RoomInventoryTombstoneRepository tombstoneRepo;
+    private final RefundService refundService;
+    private final PaymentProvider paymentProvider;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
-    @Transactional
-    public CreatePaymentOrderResDTO proceedToPay(UUID guestId, UUID bookingId) throws RazorpayException {
-        BookingEntity booking = bookingRepo.findByIdForUpdate(bookingId)
+    public CreatePaymentOrderResDTO proceedToPay(UUID guestId, UUID bookingId) {
+        BookingEntity booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new NotFoundException("Booking with id: " + bookingId + " not found."));
         if (!booking.getGuestId().equals(guestId)) {
             throw new AccessDeniedException("You are not authorise to access this booking");
         }
         if (booking.getBookingStatus() != BookingStatusEnums.RESERVED) {
-            throw new InvalidBookingException("Booking is not in RESERVED state and cannot initiate payment");
+            throw new IllegalStateException("Booking is not in RESERVED state and cannot initiate payment");
         }
-        // Idempotent order initiation: reuse existing Razorpay order if already created
+        if (booking.getReservedUntil() != null && Instant.now().isAfter(booking.getReservedUntil())) {
+            throw new IllegalStateException("Reservation hold has expired and cannot initiate payment");
+        }
         if (booking.getRazorPayOrderId() != null && !booking.getRazorPayOrderId().isBlank()) {
             return CreatePaymentOrderResDTO.builder()
                     .bookingId(bookingId)
                     .razorPayOrderId(booking.getRazorPayOrderId())
                     .totalPayableAmount(booking.getTotalPayableAmount())
-                    .currency(currency1)
+                    .currency(CURRENCY_INR)
                     .build();
         }
-        RazorpayClient razorpayClient = new RazorpayClient(razorPayAPIKey, razorPaySecret);
-        long amountInPaise = Math.round(booking.getTotalPayableAmount() * 100.0);
+        long amountInPaise = BigDecimal.valueOf(booking.getTotalPayableAmount())
+                .multiply(BigDecimal.valueOf(100))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
         if (amountInPaise <= 0) {
             throw new InvalidBookingException("Invalid payable amount");
         }
-        JSONObject orderReq = new JSONObject();
-        orderReq.put("amount", amountInPaise);
-        orderReq.put("currency", currency1);
-        orderReq.put("receipt", booking.getId().toString());
-        Order order = razorpayClient.orders.create(orderReq);
-        String razorPayId = order.get("id");
-        booking.setRazorPayOrderId(razorPayId);
-        bookingRepo.save(booking);
+
+        // Persist attempt BEFORE calling external provider (B06)
+        String attemptKey = "order:" + bookingId;
+        PaymentAttemptEntity attempt = paymentAttemptRepo.findByIdempotencyKey(attemptKey)
+                .orElseGet(() -> paymentAttemptRepo.saveAndFlush(PaymentAttemptEntity.builder()
+                        .bookingId(bookingId)
+                        .idempotencyKey(attemptKey)
+                        .amountInPaise(amountInPaise)
+                        .currency(CURRENCY_INR)
+                        .status("CREATED")
+                        .build()));
+
+        if (attempt.getRazorpayOrderId() != null && !attempt.getRazorpayOrderId().isBlank()) {
+            bindOrderToBooking(bookingId, attempt.getRazorpayOrderId());
+            return CreatePaymentOrderResDTO.builder()
+                    .bookingId(bookingId)
+                    .razorPayOrderId(attempt.getRazorpayOrderId())
+                    .totalPayableAmount(booking.getTotalPayableAmount())
+                    .currency(CURRENCY_INR)
+                    .build();
+        }
+
+        // External call performed outside DB row lock
+        String razorPayOrderId = paymentProvider.createOrder(amountInPaise, CURRENCY_INR, bookingId.toString());
+        attempt.setRazorpayOrderId(razorPayOrderId);
+        paymentAttemptRepo.saveAndFlush(attempt);
+        bindOrderToBooking(bookingId, razorPayOrderId);
+
         return CreatePaymentOrderResDTO.builder()
                 .bookingId(bookingId)
-                .razorPayOrderId(razorPayId)
+                .razorPayOrderId(razorPayOrderId)
                 .totalPayableAmount(booking.getTotalPayableAmount())
-                .currency(currency1)
+                .currency(CURRENCY_INR)
                 .build();
+    }
+
+    protected void bindOrderToBooking(UUID bookingId, String razorPayOrderId) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                bookingRepo.findByIdForUpdate(bookingId).ifPresent(b -> {
+                    if (b.getRazorPayOrderId() == null || b.getRazorPayOrderId().isBlank()) {
+                        b.setRazorPayOrderId(razorPayOrderId);
+                        bookingRepo.save(b);
+                    }
+                }));
     }
 
     @Override
@@ -94,26 +131,68 @@ public class PaymentService implements IPaymentService {
             if (dto.getRazorpayPaymentId().equals(booking.getRazorPayPaymentId())) {
                 return "Room Booked successfully";
             }
-            throw new InvalidBookingException("Booking has already been paid for");
-        }
-        if (booking.getBookingStatus() != BookingStatusEnums.RESERVED) {
-            throw new InvalidBookingException("Booking is not eligible for payment (status=" + booking.getBookingStatus() + ")");
+            throw new IllegalStateException("Booking has already been paid for");
         }
         if (booking.getRazorPayOrderId() == null || !booking.getRazorPayOrderId().equals(dto.getRazorpayOrderId())) {
             throw new InvalidBookingException("Invalid order details");
         }
-        JSONObject jsonObject = new JSONObject();
-        jsonObject.put("razorpay_order_id", dto.getRazorpayOrderId());
-        jsonObject.put("razorpay_payment_id", dto.getRazorpayPaymentId());
-        jsonObject.put("razorpay_signature", dto.getRazorpaySignature());
-        boolean isValid = Utils.verifyPaymentSignature(jsonObject, razorPaySecret);
-        if (!isValid) {
+        if (!paymentProvider.verifySignature(dto.getRazorpayOrderId(), dto.getRazorpayPaymentId(), dto.getRazorpaySignature())) {
             throw new InvalidBookingException("Invalid payment signature");
         }
+
+        // Verify payment status, order, amount and currency with trusted provider data (B06)
+        long expectedPaise = BigDecimal.valueOf(booking.getTotalPayableAmount())
+                .multiply(BigDecimal.valueOf(100))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
+        PaymentProvider.ProviderPaymentDetails details = paymentProvider.fetchPayment(dto.getRazorpayPaymentId());
+        if (details == null
+                || !dto.getRazorpayOrderId().equals(details.orderId())
+                || details.amountInPaise() != expectedPaise
+                || !CURRENCY_INR.equalsIgnoreCase(details.currency())
+                || (!"captured".equalsIgnoreCase(details.status()) && !"authorized".equalsIgnoreCase(details.status()))) {
+            throw new InvalidBookingException("Payment verification failed against provider records");
+        }
+
+        // Never revive expired or cancelled holds; reconcile late payment for refund instead (B01, B06)
+        boolean expired = booking.getReservedUntil() != null && Instant.now().isAfter(booking.getReservedUntil());
+        if (booking.getBookingStatus() != BookingStatusEnums.RESERVED || expired) {
+            paymentAttemptRepo.findByRazorpayOrderId(dto.getRazorpayOrderId()).ifPresent(a -> {
+                a.setRazorpayPaymentId(dto.getRazorpayPaymentId());
+                a.setStatus("REQUIRES_RECONCILIATION");
+                a.setLastError("Payment received after booking hold expired or was cancelled");
+                paymentAttemptRepo.save(a);
+            });
+            refundService.recordPendingRefund(
+                    bookingId, bookingId, dto.getRazorpayPaymentId(),
+                    BigDecimal.valueOf(booking.getTotalPayableAmount()).setScale(2, RoundingMode.HALF_UP));
+            throw new IllegalStateException("Booking hold has expired or was cancelled; payment recorded for refund reconciliation");
+        }
+
+        // Verify no room in this hold was deleted/retired while payment was in flight (B03)
+        List<BookingRoomsEntity> rooms = bookingRoomsRepo.findByBookingId(bookingId);
+        for (BookingRoomsEntity room : rooms) {
+            var availability = roomAvailabilityRepo.findByRoomId(room.getRoomId());
+            boolean deleted = tombstoneRepo.existsById(room.getRoomId())
+                    || availability == null
+                    || availability.getActiveStatus() != ActiveStatusEnums.ACTIVE;
+            if (deleted) {
+                refundService.recordPendingRefund(
+                        bookingId, bookingId, dto.getRazorpayPaymentId(),
+                        BigDecimal.valueOf(booking.getTotalPayableAmount()).setScale(2, RoundingMode.HALF_UP));
+                throw new IllegalStateException("Room " + room.getRoomId() + " is no longer available; payment recorded for refund");
+            }
+        }
+
         booking.setRazorPayPaymentId(dto.getRazorpayPaymentId());
         booking.setBookingStatus(BookingStatusEnums.CONFIRMED);
         bookingRepo.save(booking);
         bookingRoomsRepo.updateStayStatusByBookingId(bookingId, StayStatusEnums.UPCOMING.name());
+        paymentAttemptRepo.findByRazorpayOrderId(dto.getRazorpayOrderId()).ifPresent(a -> {
+            a.setRazorpayPaymentId(dto.getRazorpayPaymentId());
+            a.setStatus("PAID");
+            paymentAttemptRepo.save(a);
+        });
         return "Room Booked successfully";
     }
 }

@@ -106,6 +106,7 @@ public class AddImagesStep implements IStep {
         property.setThumbnailImagePublicId(thumbnailImagePublicId);
         property.setLicenceImageUrl(licenceImageURL);
         property.setLicenceImagePublicId(licenceImagePublicId);
+        property.bumpVersion();
         propertyRepository.save(property);
 
         Set<String> removedPublicIds = imageCleanupService.computeRemovedPublicIds(oldPublicIds, newPublicIds);

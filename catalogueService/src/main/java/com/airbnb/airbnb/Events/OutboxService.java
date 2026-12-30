@@ -73,14 +73,39 @@ public class OutboxService {
     @Transactional
     public UUID enqueueBookingEvent(String topic, BookingServiceKafkaEvent event) {
         try {
+            UUID eventId = event.getEventId() != null ? event.getEventId() : UUID.randomUUID();
+            event.setEventId(eventId);
             String key = event.getRoomId() != null
                     ? event.getRoomId().toString()
                     : (event.getPropertyId() != null ? event.getPropertyId().toString() : UUID.randomUUID().toString());
             String payload = objectMapper.writeValueAsString(event);
-            return enqueue(topic, key, payload, event.getRoomId(), null);
+            OutboxEventEntity entity = OutboxEventEntity.builder()
+                    .eventId(eventId)
+                    .aggregateId(event.getRoomId())
+                    .aggregateVersion(event.getRoomVersion())
+                    .topic(topic)
+                    .messageKey(key)
+                    .payload(payload)
+                    .status(OutboxStatusEnum.PENDING)
+                    .retryCount(0)
+                    .nextAttemptAt(Instant.now())
+                    .build();
+            entity = outboxEventRepository.save(entity);
+            eventPublisher.publishEvent(new OutboxDispatchEvent(entity.getId()));
+            return entity.getId();
         } catch (Exception e) {
             throw new IllegalStateException("Failed to serialize BookingServiceKafkaEvent for topic " + topic, e);
         }
+    }
+
+    @Transactional
+    public void enqueueDurableCacheAndSearchSync(UUID propertyId, boolean refreshFeed, Long dataVersion) {
+        if (propertyId == null) {
+            return;
+        }
+        String redisPayload = propertyId + ":" + refreshFeed;
+        enqueue(AddPropertyKafkaConfig.INVALIDATE_REDIS_TOPIC, propertyId.toString(), redisPayload, propertyId, dataVersion);
+        enqueue(AddPropertyKafkaConfig.SYNC_ELASTICSEARCH_TOPIC, propertyId.toString(), propertyId.toString(), propertyId, dataVersion);
     }
 
     @Transactional
@@ -137,11 +162,13 @@ public class OutboxService {
     public void dispatch(UUID eventId) {
         Instant now = Instant.now();
         Instant staleBefore = now.minusSeconds(processingTimeoutSeconds);
-        Optional<OutboxEventEntity> claimedOpt = outboxTransactionService.claimForProcessing(eventId, workerId, now, staleBefore);
+        Optional<OutboxTransactionService.ClaimedEvent> claimedOpt =
+                outboxTransactionService.claimForProcessing(eventId, workerId, now, staleBefore);
         if (claimedOpt.isEmpty()) {
             return;
         }
-        OutboxEventEntity entity = claimedOpt.get();
+        OutboxEventEntity entity = claimedOpt.get().entity();
+        UUID claimToken = claimedOpt.get().claimToken();
         try {
             ProducerRecord<String, String> record = new ProducerRecord<>(entity.getTopic(), entity.getMessageKey(), entity.getPayload());
             record.headers().add("x-event-id", entity.getEventId().toString().getBytes(StandardCharsets.UTF_8));
@@ -152,7 +179,7 @@ public class OutboxService {
             kafkaTemplate.send(record)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
-                            outboxTransactionService.markFailed(eventId, ex);
+                            outboxTransactionService.markFailed(eventId, claimToken, ex);
                         } else {
                             if (result != null && result.getRecordMetadata() != null) {
                                 log.info("Kafka message published: eventId={} topic={} key={} partition={} offset={}",
@@ -162,11 +189,11 @@ public class OutboxService {
                                         result.getRecordMetadata().partition(),
                                         result.getRecordMetadata().offset());
                             }
-                            outboxTransactionService.markPublished(eventId);
+                            outboxTransactionService.markPublished(eventId, claimToken);
                         }
                     });
         } catch (Exception ex) {
-            outboxTransactionService.markFailed(eventId, ex);
+            outboxTransactionService.markFailed(eventId, claimToken, ex);
         }
     }
 

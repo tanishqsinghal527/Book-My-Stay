@@ -30,4 +30,8 @@ public class RoomAvailabilityEntity extends BaseEntity{
 
     @Enumerated(EnumType.STRING)
     private ActiveStatusEnums activeStatus;
+
+    @Builder.Default
+    @Column(name = "last_applied_version", nullable = false)
+    private long lastAppliedVersion = 0L;
 }

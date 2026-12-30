@@ -7,7 +7,11 @@ import java.util.UUID;
 
 public interface IBookingService {
 
-    public ReserveResDTO createBooking(UUID guestId,ReserveReqDTO dto);
+    public ReserveResDTO createBooking(UUID guestId, ReserveReqDTO dto);
+
+    default ReserveResDTO createBooking(UUID guestId, ReserveReqDTO dto, String idempotencyKey) {
+        return createBooking(guestId, dto);
+    }
 
     public String cancelBookingReservation(UUID bookingId);
 }

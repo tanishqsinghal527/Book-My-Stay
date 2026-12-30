@@ -6,12 +6,11 @@ import com.airbnb.airbnb.Entities.AmenityEntity;
 import com.airbnb.airbnb.Entities.PropertyAmenitiesEntity;
 import com.airbnb.airbnb.Entities.RoomAmenitiesEntity;
 import com.airbnb.airbnb.Enums.AmenityTypeEnums;
-import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
+import com.airbnb.airbnb.Events.OutboxService;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import com.airbnb.airbnb.Repository.WriteRepositories.AmenityRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +25,7 @@ import java.util.UUID;
 public class AmenityService implements IAmenityService {
 
     private final AmenityRepository amenityRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxService outboxService;
 
     @Override
     public GetAllAmenitiesResDTO getAllRoomAmenities() {
@@ -105,7 +104,7 @@ public class AmenityService implements IAmenityService {
         }
         amenityRepository.delete(amenity);
         for (UUID propertyId : affectedPropertyIds) {
-            eventPublisher.publishEvent(new PropertyCacheSyncEvent(propertyId, false, false));
+            outboxService.enqueueDurableCacheAndSearchSync(propertyId, false, null);
         }
         return "Amenity Deleted Successfully";
     }

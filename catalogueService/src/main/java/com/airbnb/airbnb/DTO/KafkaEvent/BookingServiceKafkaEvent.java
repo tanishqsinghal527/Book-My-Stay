@@ -43,4 +43,8 @@ public class BookingServiceKafkaEvent {
 
     private VerificationStatusEnums roomVerificationStatus;
 
+    private UUID eventId;
+
+    private Long roomVersion;
+
 }

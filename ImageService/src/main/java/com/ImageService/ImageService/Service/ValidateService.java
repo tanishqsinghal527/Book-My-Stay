@@ -46,11 +46,11 @@ public class ValidateService implements IValidateService {
                     .build();
         }
 
-        ImageEntity record = imageRepo.findByPublicId(publicId);
-        if (record == null) {
+        ImageEntity record = imageRepo.findByPublicId(publicId.trim());
+        if (record == null || record.getStatus() != com.ImageService.ImageService.Enums.ImageStatusEnum.ACTIVE) {
             return ValidateImageResDTO.builder()
                     .isExist(false)
-                    .message("Image with publicId does not exist")
+                    .message("Image with publicId does not exist or is no longer active")
                     .build();
         }
         if (!record.getImageUrl().equals(imageUrl)) {

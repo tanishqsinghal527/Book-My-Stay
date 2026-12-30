@@ -33,9 +33,14 @@ public class RoomReadService implements IRoomReadService{
 
     @Override
     public UserDetailedRoomDTO getRoomDetailsByIdUserDTO(UUID roomId) {
-        RoomEntity room=getRoomById(roomId);
-        if(room.getRoomVerificationStatus() != VerificationStatusEnums.VERIFIED || room.getActiveStatusEnums()!= ActiveStatusEnums.ACTIVE) {
-            throw new InvalidException("room with id: "+roomId+" is currently not available for booking");
+        RoomEntity room = getRoomById(roomId);
+        if (room.getProperty() == null
+                || room.getProperty().getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || room.getProperty().getPropertyStatus() != ActiveStatusEnums.ACTIVE
+                || room.getRoomVerificationStatus() != VerificationStatusEnums.VERIFIED
+                || room.getActiveStatusEnums() != ActiveStatusEnums.ACTIVE
+                || room.getPricePerNight() <= 0) {
+            throw new InvalidException("room with id: " + roomId + " is currently not available for booking");
         }
         return userMapper.toUserDetailedRoomDTO(room);
     }

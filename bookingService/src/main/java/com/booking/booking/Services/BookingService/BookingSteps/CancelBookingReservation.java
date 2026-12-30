@@ -2,13 +2,12 @@ package com.booking.booking.Services.BookingService.BookingSteps;
 
 import com.booking.booking.Entities.BookingEntity;
 import com.booking.booking.Entities.BookingRoomsEntity;
+import com.booking.booking.Entities.InventoryRepairTaskEntity;
 import com.booking.booking.Enums.BookingStatusEnums;
 import com.booking.booking.Enums.ContextEnums;
 import com.booking.booking.Enums.StayStatusEnums;
 import com.booking.booking.Exceptions.NotFoundException;
-import com.booking.booking.Repositories.AvailabilityRepo;
-import com.booking.booking.Repositories.BookingRepo;
-import com.booking.booking.Repositories.BookingRoomsRepo;
+import com.booking.booking.Repositories.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,6 +25,8 @@ public class CancelBookingReservation implements IStep {
     private final BookingRepo bookingRepo;
     private final BookingRoomsRepo bookingRoomsRepo;
     private final AvailabilityRepo availabilityRepo;
+    private final RoomInventoryTombstoneRepository tombstoneRepo;
+    private final InventoryRepairTaskRepository repairTaskRepo;
 
     @Override
     @Transactional
@@ -52,15 +53,38 @@ public class CancelBookingReservation implements IStep {
             LocalDate checkOutDate = bookingRooms.getCheckOutDate();
             UUID roomId = bookingRooms.getRoomId();
             int quantity = bookingRooms.getNoOfRooms();
-            if (quantity <= 0) {
-                log.warn("Skipping availability release for roomId {} with non-positive quantity {}", roomId, quantity);
+            long noOfNights = ChronoUnit.DAYS.between(checkInDate, checkOutDate);
+            if (quantity <= 0 || noOfNights <= 0) {
+                repairTaskRepo.save(InventoryRepairTaskEntity.builder()
+                        .bookingId(bookingRooms.getBookingId())
+                        .roomId(roomId)
+                        .checkInDate(checkInDate)
+                        .checkOutDate(checkOutDate)
+                        .expectedNights(noOfNights)
+                        .updatedNights(0)
+                        .quantity(quantity)
+                        .reason("Corrupt booking room quantity or date range during reservation cancellation")
+                        .build());
+                continue;
+            }
+            if (tombstoneRepo.existsById(roomId)) {
+                log.info("Room {} is retired/tombstoned; skipping inventory release", roomId);
                 continue;
             }
             int rowsUpdated = availabilityRepo.releaseReservation(roomId, checkInDate, checkOutDate, quantity);
-            long noOfNights = ChronoUnit.DAYS.between(checkInDate, checkOutDate);
             if (rowsUpdated != noOfNights) {
-                log.warn("Expected {} nights released for roomId {} ({} to {}), actually updated {}",
-                        noOfNights, roomId, checkInDate, checkOutDate, rowsUpdated);
+                log.warn("Mismatch releasing inventory for roomId {} ({} to {}): expected {} updated {}",
+                        roomId, checkInDate, checkOutDate, noOfNights, rowsUpdated);
+                repairTaskRepo.save(InventoryRepairTaskEntity.builder()
+                        .bookingId(bookingRooms.getBookingId())
+                        .roomId(roomId)
+                        .checkInDate(checkInDate)
+                        .checkOutDate(checkOutDate)
+                        .expectedNights(noOfNights)
+                        .updatedNights(rowsUpdated)
+                        .quantity(quantity)
+                        .reason("Partial inventory release mismatch during reservation cancellation")
+                        .build());
             }
         }
     }

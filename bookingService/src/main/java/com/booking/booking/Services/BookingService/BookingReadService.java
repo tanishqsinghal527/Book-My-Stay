@@ -36,7 +36,10 @@ public class BookingReadService implements IBookingReadService{
     @Override
     public List<BookingReadDTO> getMyBooking(UUID userId, StayStatusEnums stayStatus, int pageSize, int pageNum) {
         validatePagination(pageSize, pageNum);
-        Pageable page = PageRequest.of(pageNum, pageSize);
+        Pageable page = PageRequest.of(pageNum, pageSize,
+                org.springframework.data.domain.Sort.by(
+                        org.springframework.data.domain.Sort.Order.desc("checkInDate"),
+                        org.springframework.data.domain.Sort.Order.asc("bookingRoomId")));
         List<BookingViewEntity> bookings = bookingViewRepo.findByUserIdAndStayStatus(userId, stayStatus, page);
         return getBookings(bookings);
     }
@@ -44,7 +47,10 @@ public class BookingReadService implements IBookingReadService{
     @Override
     public List<BookingReadDTO> getBookingByPropertyId(UUID hostId, UUID propertyId, StayStatusEnums stayStatus, int pageSize, int pageNum) {
         validatePagination(pageSize, pageNum);
-        Pageable page = PageRequest.of(pageNum, pageSize);
+        Pageable page = PageRequest.of(pageNum, pageSize,
+                org.springframework.data.domain.Sort.by(
+                        org.springframework.data.domain.Sort.Order.desc("checkInDate"),
+                        org.springframework.data.domain.Sort.Order.asc("bookingRoomId")));
         List<BookingViewEntity> bookings = bookingViewRepo.findByPropertyIdAndHostIdAndStayStatus(propertyId, hostId, stayStatus, page);
         return getBookings(bookings);
     }

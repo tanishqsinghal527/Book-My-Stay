@@ -29,15 +29,46 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, 
     @Query("UPDATE OutboxEventEntity o " +
             "SET o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PROCESSING, " +
             "o.lockedAt = :now, " +
-            "o.lockedBy = :workerId " +
+            "o.lockedBy = :workerId, " +
+            "o.claimToken = :claimToken " +
             "WHERE o.id = :id " +
             "AND ((o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PENDING AND o.nextAttemptAt <= :now) " +
             "OR (o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PROCESSING AND o.lockedAt <= :staleBefore))")
     int claimEvent(
             @Param("id") UUID id,
             @Param("workerId") String workerId,
+            @Param("claimToken") UUID claimToken,
             @Param("now") Instant now,
             @Param("staleBefore") Instant staleBefore);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE OutboxEventEntity o " +
+            "SET o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PUBLISHED, " +
+            "o.publishedAt = :publishedAt, " +
+            "o.lockedAt = null, o.lockedBy = null, o.claimToken = null, o.lastError = null " +
+            "WHERE o.id = :id AND o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PROCESSING " +
+            "AND o.claimToken = :claimToken")
+    int markPublishedIfClaimMatches(
+            @Param("id") UUID id,
+            @Param("claimToken") UUID claimToken,
+            @Param("publishedAt") Instant publishedAt);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE OutboxEventEntity o " +
+            "SET o.status = :newStatus, " +
+            "o.retryCount = :retryCount, " +
+            "o.nextAttemptAt = :nextAttemptAt, " +
+            "o.lastError = :lastError, " +
+            "o.lockedAt = null, o.lockedBy = null, o.claimToken = null " +
+            "WHERE o.id = :id AND o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PROCESSING " +
+            "AND o.claimToken = :claimToken")
+    int markFailedIfClaimMatches(
+            @Param("id") UUID id,
+            @Param("claimToken") UUID claimToken,
+            @Param("newStatus") OutboxStatusEnum newStatus,
+            @Param("retryCount") int retryCount,
+            @Param("nextAttemptAt") Instant nextAttemptAt,
+            @Param("lastError") String lastError);
 
     @Modifying
     @Query("DELETE FROM OutboxEventEntity o WHERE o.status = com.airbnb.airbnb.Enums.OutboxStatusEnum.PUBLISHED AND o.publishedAt < :cutoff")

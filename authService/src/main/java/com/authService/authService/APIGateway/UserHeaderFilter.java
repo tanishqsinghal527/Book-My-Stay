@@ -1,6 +1,8 @@
 package com.authService.authService.APIGateway;
 
+import com.authService.authService.Entity.UserEntity;
 import com.authService.authService.Enums.UserRolesEnums;
+import com.authService.authService.Repositories.UserRepo;
 import com.authService.authService.Util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +15,7 @@ import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -22,6 +25,7 @@ import java.util.stream.Collectors;
 public class UserHeaderFilter implements HandlerFilterFunction<ServerResponse, ServerResponse>, Ordered {
 
     private final JwtUtil jwtUtil;
+    private final UserRepo userRepo;
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/v1/register",
             "/api/v1/login",
@@ -29,6 +33,19 @@ public class UserHeaderFilter implements HandlerFilterFunction<ServerResponse, S
             "/api/v1/bookings/availability/",
             "/api/v1/bookings/calculate"
     );
+
+    private UserRolesEnums highestRole(List<UserRolesEnums> roles) {
+        if (roles.contains(UserRolesEnums.ADMIN)) {
+            return UserRolesEnums.ADMIN;
+        }
+        if (roles.contains(UserRolesEnums.HOST)) {
+            return UserRolesEnums.HOST;
+        }
+        if (roles.contains(UserRolesEnums.GUEST)) {
+            return UserRolesEnums.GUEST;
+        }
+        return null;
+    }
 
     private ServerRequest.Builder stripIdentityHeaders(ServerRequest request) {
         return ServerRequest.from(request)
@@ -69,8 +86,16 @@ public class UserHeaderFilter implements HandlerFilterFunction<ServerResponse, S
         }
 
         UUID userId = jwtUtil.extractUserId(token);
-        UserRolesEnums primaryRole = jwtUtil.extractRole(token);
-        List<UserRolesEnums> allRoles = jwtUtil.extractRoles(token);
+        Optional<UserEntity> userOpt = userRepo.findById(userId);
+        if (userOpt.isEmpty() || userOpt.get().getRoles() == null || userOpt.get().getRoles().isEmpty()) {
+            return ServerResponse.status(HttpStatus.UNAUTHORIZED).body("User account unavailable or has no roles");
+        }
+        // Always propagate live authoritative DB roles so promotions/revocations apply immediately (A02)
+        List<UserRolesEnums> allRoles = userOpt.get().getRoles().stream().distinct().toList();
+        UserRolesEnums primaryRole = highestRole(allRoles);
+        if (primaryRole == null) {
+            return ServerResponse.status(HttpStatus.UNAUTHORIZED).body("User has no valid role");
+        }
         String rolesHeader = allRoles.stream().map(Enum::name).collect(Collectors.joining(","));
 
         ServerRequest modifiedRequest = stripIdentityHeaders(request)

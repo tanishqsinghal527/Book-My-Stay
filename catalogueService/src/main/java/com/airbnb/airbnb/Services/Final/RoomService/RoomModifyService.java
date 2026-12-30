@@ -4,18 +4,17 @@ import com.airbnb.airbnb.Configuration.AddPropertyKafkaConfig;
 import com.airbnb.airbnb.DTO.AddAmenitiesReqDTO;
 import com.airbnb.airbnb.DTO.KafkaEvent.BookingServiceKafkaEvent;
 import com.airbnb.airbnb.DTO.RoomDTOS.*;
+import com.airbnb.airbnb.Entities.PropertyEntity;
 import com.airbnb.airbnb.Entities.RoomEntity;
-import com.airbnb.airbnb.Enums.ActiveStatusEnums;
 import com.airbnb.airbnb.Enums.RoomStepsEnums;
 import com.airbnb.airbnb.Enums.VerificationStatusEnums;
 import com.airbnb.airbnb.Events.OutboxService;
-import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
+import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
 import com.airbnb.airbnb.Services.Final.RoomService.Steps.IRoomSteps;
 import com.airbnb.airbnb.Services.Final.VerificationAndActiveStatusService.IVerificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,14 +29,48 @@ public class RoomModifyService implements IRoomModifyService {
     private final HashMap<RoomStepsEnums, IRoomSteps> roomStepObj;
     private final IVerificationService verificationStatus;
     private final RoomRepository roomRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final PropertyRepository propertyRepository;
     private final OutboxService outboxService;
 
-    private void publishCacheSync(UUID roomId, boolean refreshFeed) {
+    private void enqueueDurableSync(UUID roomId, boolean refreshFeed) {
         RoomEntity room = roomRepository.findById(roomId).orElse(null);
         if (room != null && room.getProperty() != null) {
-            eventPublisher.publishEvent(new PropertyCacheSyncEvent(room.getProperty().getId(), false, refreshFeed));
+            PropertyEntity property = room.getProperty();
+            property.bumpVersion();
+            propertyRepository.save(property);
+            outboxService.enqueueDurableCacheAndSearchSync(property.getId(), refreshFeed, property.getDataVersion());
         }
+    }
+
+    @Transactional
+    public void confirmStockSynced(UUID roomId, int syncedStock, Long roomVersion) {
+        roomRepository.findById(roomId).ifPresent(room -> {
+            if (roomVersion != null && room.getRoomVersion() != null && roomVersion < room.getRoomVersion()) {
+                return;
+            }
+            room.setConfirmedStock(syncedStock);
+            room.setStockSyncStatus("SYNCED");
+            room.setLastStockError(null);
+            roomRepository.save(room);
+        });
+    }
+
+    @Transactional
+    public void revertRejectedStockChange(UUID roomId, Long rejectedVersion, String reason) {
+        roomRepository.findById(roomId).ifPresent(room -> {
+            if (rejectedVersion != null && room.getRoomVersion() != null && rejectedVersion < room.getRoomVersion()) {
+                return;
+            }
+            if (room.getConfirmedStock() != null) {
+                room.setNoOfRooms(room.getConfirmedStock());
+            }
+            room.setStockSyncStatus("REJECTED");
+            String msg = reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason;
+            room.setLastStockError(msg);
+            room.nextRoomVersion();
+            roomRepository.save(room);
+            enqueueDurableSync(roomId, true);
+        });
     }
 
     @Transactional
@@ -47,9 +80,8 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("roomId", roomId);
         context.put("hostId", hostId);
         context.put("roomType", dto.getRoomType());
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_TYPE);
-        step2.execute(context);
-        publishCacheSync(roomId, false);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_TYPE).execute(context);
+        enqueueDurableSync(roomId, false);
         return "Room type modified successfully";
     }
 
@@ -58,6 +90,10 @@ public class RoomModifyService implements IRoomModifyService {
     public String modifyRoomBasicDetails(UUID hostId, UUID roomId, AddRoomBasicDetailsReqDTO dto) {
         RoomEntity before = roomRepository.findById(roomId).orElse(null);
         Integer oldStock = before != null ? before.getNoOfRooms() : null;
+        if (before != null && before.getConfirmedStock() == null) {
+            before.setConfirmedStock(oldStock);
+            roomRepository.save(before);
+        }
 
         HashMap<String, Object> context = new HashMap<>();
         context.put("roomId", roomId);
@@ -66,14 +102,20 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("noOfBedrooms", dto.getNoOfBedrooms());
         context.put("noOfBathrooms", dto.getNoOfBathrooms());
         context.put("hostId", hostId);
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_BASIC_DETAILS);
-        step2.execute(context);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_BASIC_DETAILS).execute(context);
 
         RoomEntity updated = roomRepository.findById(roomId).orElse(null);
         if (updated != null && updated.getProperty() != null
                 && oldStock != null && oldStock != updated.getNoOfRooms()
-                && updated.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
-                && updated.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE) {
+                && updated.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED) {
+            // Track pending stock sync and bump monotonic version (B05, C01)
+            // Applies to INACTIVE verified rooms as well so future bookings stay consistent
+            updated.setConfirmedStock(oldStock);
+            updated.setStockSyncStatus("PENDING");
+            updated.setLastStockError(null);
+            long nextVersion = updated.nextRoomVersion();
+            roomRepository.save(updated);
+
             BookingServiceKafkaEvent stockEvent = BookingServiceKafkaEvent.builder()
                     .propertyId(updated.getProperty().getId())
                     .roomId(updated.getId())
@@ -89,13 +131,14 @@ public class RoomModifyService implements IRoomModifyService {
                     .roomThumbnailImageURL(updated.getRoomThumbnailImageURL())
                     .roomActiveStatus(updated.getActiveStatusEnums())
                     .roomVerificationStatus(updated.getRoomVerificationStatus())
+                    .roomVersion(nextVersion)
                     .build();
             outboxService.enqueueBookingEvent(
                     AddPropertyKafkaConfig.CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_TOPIC,
                     stockEvent);
         }
 
-        publishCacheSync(roomId, false);
+        enqueueDurableSync(roomId, false);
         return "Room details modified";
     }
 
@@ -108,9 +151,8 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("maxChildren", dto.getMaxChildren());
         context.put("maxInfants", dto.getMaxInfants());
         context.put("hostId", hostId);
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_ACCOMMODATION);
-        step2.execute(context);
-        publishCacheSync(roomId, false);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_ACCOMMODATION).execute(context);
+        enqueueDurableSync(roomId, false);
         return "accommodation details modified";
     }
 
@@ -121,9 +163,8 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("roomId", roomId);
         context.put("amenityIds", dto.getAmenityIds());
         context.put("hostId", hostId);
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_AMENITIES);
-        step2.execute(context);
-        publishCacheSync(roomId, false);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_AMENITIES).execute(context);
+        enqueueDurableSync(roomId, false);
         return "amenities modified";
     }
 
@@ -136,8 +177,7 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("roomThumbnailImageURL", dto.getRoomThumbnailImageURL());
         context.put("roomThumbnailImagePublicId", dto.getRoomThumbnailImagePublicId());
         context.put("hostId", hostId);
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_IMAGES);
-        step2.execute(context);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_IMAGES).execute(context);
         verificationStatus.changeRoomVerificationStatus(roomId, VerificationStatusEnums.PENDING);
         return "images modified. It also lead to loss of verification status and your room becomes inactive. To activate again schedule a verification";
     }
@@ -149,9 +189,8 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("roomId", roomId);
         context.put("pricePerNight", dto.getPricePerNight());
         context.put("hostId", hostId);
-        IRoomSteps step2 = roomStepObj.get(RoomStepsEnums.ADD_ROOM_PRICES);
-        step2.execute(context);
-        publishCacheSync(roomId, true);
+        roomStepObj.get(RoomStepsEnums.ADD_ROOM_PRICES).execute(context);
+        enqueueDurableSync(roomId, true);
         return "prices modified";
     }
 
@@ -161,8 +200,7 @@ public class RoomModifyService implements IRoomModifyService {
         HashMap<String, Object> map = new HashMap<>();
         map.put("registrationId", registrationId);
         map.put("hostId", hostId);
-        IRoomSteps cancelRegistrationObj = roomStepObj.get(RoomStepsEnums.CANCEL_ROOM_REGISTRATION);
-        return cancelRegistrationObj.execute(map);
+        return roomStepObj.get(RoomStepsEnums.CANCEL_ROOM_REGISTRATION).execute(map);
     }
 
     @Transactional
@@ -171,8 +209,7 @@ public class RoomModifyService implements IRoomModifyService {
         HashMap<String, Object> context = new HashMap<>();
         context.put("roomId", roomId);
         context.put("hostId", hostId);
-        IRoomSteps step = roomStepObj.get(RoomStepsEnums.DELETE_ROOM);
-        step.execute(context);
+        roomStepObj.get(RoomStepsEnums.DELETE_ROOM).execute(context);
         return "Room deleted successfully";
     }
 }

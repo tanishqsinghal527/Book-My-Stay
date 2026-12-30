@@ -22,13 +22,17 @@ public class OutboxTransactionService {
 
     private final OutboxEventRepository outboxEventRepository;
 
+    public record ClaimedEvent(OutboxEventEntity entity, UUID claimToken) {
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<OutboxEventEntity> claimForProcessing(UUID eventId, String workerId, Instant now, Instant staleBefore) {
-        int claimed = outboxEventRepository.claimEvent(eventId, workerId, now, staleBefore);
+    public Optional<ClaimedEvent> claimForProcessing(UUID eventId, String workerId, Instant now, Instant staleBefore) {
+        UUID claimToken = UUID.randomUUID();
+        int claimed = outboxEventRepository.claimEvent(eventId, workerId, claimToken, now, staleBefore);
         if (claimed != 1) {
             return Optional.empty();
         }
-        return outboxEventRepository.findById(eventId);
+        return outboxEventRepository.findById(eventId).map(e -> new ClaimedEvent(e, claimToken));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -49,38 +53,42 @@ public class OutboxTransactionService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markPublished(UUID eventId) {
-        outboxEventRepository.findById(eventId).ifPresent(entity -> {
-            entity.setStatus(OutboxStatusEnum.PUBLISHED);
-            entity.setPublishedAt(Instant.now());
-            entity.setLockedAt(null);
-            entity.setLockedBy(null);
-            entity.setLastError(null);
-            outboxEventRepository.save(entity);
-        });
+    public boolean markPublished(UUID eventId, UUID claimToken) {
+        int updated = outboxEventRepository.markPublishedIfClaimMatches(eventId, claimToken, Instant.now());
+        if (updated == 0) {
+            log.info("Ignoring stale publish callback for eventId={} claimToken={}", eventId, claimToken);
+            return false;
+        }
+        return true;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markFailed(UUID eventId, Throwable ex) {
-        outboxEventRepository.findById(eventId).ifPresent(entity -> {
-            int retries = entity.getRetryCount() + 1;
-            entity.setRetryCount(retries);
-            entity.setLockedAt(null);
-            entity.setLockedBy(null);
-            String errorMsg = ex != null && ex.getMessage() != null ? ex.getMessage() : String.valueOf(ex);
-            entity.setLastError(errorMsg.length() > 1000 ? errorMsg.substring(0, 1000) : errorMsg);
-            if (retries >= MAX_RETRIES) {
-                entity.setStatus(OutboxStatusEnum.FAILED);
-                log.error("Outbox event {} exhausted retries for topic {} key {}", eventId, entity.getTopic(), entity.getMessageKey(), ex);
-            } else {
-                entity.setStatus(OutboxStatusEnum.PENDING);
-                long delaySeconds = Math.min(300L, (long) Math.pow(2, retries) * 2L);
-                entity.setNextAttemptAt(Instant.now().plusSeconds(delaySeconds));
-                log.warn("Outbox event {} failed (attempt {}/{}), retrying in {}s for topic {} key {}",
-                        eventId, retries, MAX_RETRIES, delaySeconds, entity.getTopic(), entity.getMessageKey(), ex);
-            }
-            outboxEventRepository.save(entity);
-        });
+    public boolean markFailed(UUID eventId, UUID claimToken, Throwable ex) {
+        Optional<OutboxEventEntity> opt = outboxEventRepository.findById(eventId);
+        if (opt.isEmpty()) {
+            return false;
+        }
+        OutboxEventEntity entity = opt.get();
+        int retries = entity.getRetryCount() + 1;
+        String errorMsg = ex != null && ex.getMessage() != null ? ex.getMessage() : String.valueOf(ex);
+        String truncated = errorMsg.length() > 1000 ? errorMsg.substring(0, 1000) : errorMsg;
+        OutboxStatusEnum newStatus = retries >= MAX_RETRIES ? OutboxStatusEnum.FAILED : OutboxStatusEnum.PENDING;
+        long delaySeconds = Math.min(300L, (long) Math.pow(2, retries) * 2L);
+        Instant nextAttempt = retries >= MAX_RETRIES ? entity.getNextAttemptAt() : Instant.now().plusSeconds(delaySeconds);
+
+        int updated = outboxEventRepository.markFailedIfClaimMatches(
+                eventId, claimToken, newStatus, retries, nextAttempt, truncated);
+        if (updated == 0) {
+            log.info("Ignoring stale failure callback for eventId={} claimToken={}", eventId, claimToken);
+            return false;
+        }
+        if (newStatus == OutboxStatusEnum.FAILED) {
+            log.error("Outbox event {} exhausted retries for topic {} key {}", eventId, entity.getTopic(), entity.getMessageKey(), ex);
+        } else {
+            log.warn("Outbox event {} failed (attempt {}/{}), retrying in {}s for topic {} key {}",
+                    eventId, retries, MAX_RETRIES, delaySeconds, entity.getTopic(), entity.getMessageKey(), ex);
+        }
+        return true;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -95,6 +103,7 @@ public class OutboxTransactionService {
         entity.setNextAttemptAt(Instant.now());
         entity.setLockedAt(null);
         entity.setLockedBy(null);
+        entity.setClaimToken(null);
         outboxEventRepository.save(entity);
         return true;
     }

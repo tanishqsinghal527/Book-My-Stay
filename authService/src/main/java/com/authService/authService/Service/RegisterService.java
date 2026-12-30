@@ -9,6 +9,7 @@ import com.authService.authService.Repositories.UserRepo;
 import com.authService.authService.Util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -36,7 +38,7 @@ public class RegisterService implements IRegisterService {
         if (email == null || email.isBlank()) {
             throw new InvalidException("Email is required");
         }
-        return email.trim().toLowerCase();
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -60,7 +62,11 @@ public class RegisterService implements IRegisterService {
                 .password(passwordEncoder.encode(dto.getPassword()))
                 .roles(roles)
                 .build();
-        userRepo.save(user);
+        try {
+            userRepo.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            throw new InvalidException("User with this email already exists");
+        }
         return RegisterUserResDTO.builder()
                 .message("User registered successfully")
                 .build();
@@ -118,7 +124,7 @@ public class RegisterService implements IRegisterService {
             throw new InvalidException("Role is required");
         }
         String normalisedEmail = normalizeEmail(email);
-        UserEntity user = userRepo.findByEmail(normalisedEmail)
+        UserEntity user = userRepo.findByEmailForUpdate(normalisedEmail)
                 .orElseThrow(() -> new NotFoundException("User with email: " + normalisedEmail + " not found"));
         if (user.getRoles().contains(role)) {
             throw new InvalidException("User with email: " + normalisedEmail + " is already a " + role);
@@ -135,8 +141,11 @@ public class RegisterService implements IRegisterService {
             throw new InvalidException("Role is required");
         }
         String normalisedEmail = normalizeEmail(email);
-        UserEntity user = userRepo.findByEmail(normalisedEmail)
+        UserEntity user = userRepo.findByEmailForUpdate(normalisedEmail)
                 .orElseThrow(() -> new NotFoundException("User with email: " + normalisedEmail + " not found"));
+        if (user.getRoles().size() <= 1 && user.getRoles().contains(role)) {
+            throw new InvalidException("Cannot remove the user's last remaining role");
+        }
         boolean roleExisted = user.getRoles().remove(role);
         if (!roleExisted) {
             throw new InvalidException("User with email: " + normalisedEmail + " does not have role: " + role);

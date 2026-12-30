@@ -7,7 +7,6 @@ import com.airbnb.airbnb.Entities.RoomEntity;
 import com.airbnb.airbnb.Enums.ActiveStatusEnums;
 import com.airbnb.airbnb.Enums.VerificationStatusEnums;
 import com.airbnb.airbnb.Events.OutboxService;
-import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
 import com.airbnb.airbnb.Exceptions.Exception.AccessDeniedException;
 import com.airbnb.airbnb.Exceptions.Exception.InvalidException;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
@@ -15,7 +14,6 @@ import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,12 +29,12 @@ public class ActiveStatusService implements IActiveStatusService {
     private final PropertyRepository propertyRepository;
     private final RoomRepository roomRepository;
     private final OutboxService outboxService;
-    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     @Override
     public String updatePropertyStatus(UUID hostId, UUID propertyId, ActiveStatusEnums status) {
-        PropertyEntity property = propertyRepository.findById(propertyId)
+        // Always lock parent Property first to prevent race with room activation (C08)
+        PropertyEntity property = propertyRepository.findByIdForUpdate(propertyId)
                 .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found."));
         if (!property.getHostId().equals(hostId)) {
             throw new AccessDeniedException("You are not authorise to access this property");
@@ -44,15 +42,19 @@ public class ActiveStatusService implements IActiveStatusService {
         if (status == ActiveStatusEnums.ACTIVE && property.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED) {
             throw new InvalidException("Property is not verified so you can't activate your property");
         }
+
         List<BookingServiceKafkaEvent> activeRoomDeactivationEvents = new ArrayList<>();
         if (status != ActiveStatusEnums.ACTIVE && property.getRooms() != null) {
             for (RoomEntity room : property.getRooms()) {
                 if (room.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE) {
-                    activeRoomDeactivationEvents.add(buildEvent(room, propertyId, ActiveStatusEnums.INACTIVE));
+                    long nextVersion = room.nextRoomVersion();
+                    roomRepository.save(room);
+                    activeRoomDeactivationEvents.add(buildEvent(room, propertyId, ActiveStatusEnums.INACTIVE, nextVersion));
                 }
             }
         }
         property.setPropertyStatus(status);
+        property.bumpVersion();
         propertyRepository.save(property);
 
         if (status != ActiveStatusEnums.ACTIVE && !activeRoomDeactivationEvents.isEmpty()) {
@@ -63,7 +65,8 @@ public class ActiveStatusService implements IActiveStatusService {
             }
         }
 
-        eventPublisher.publishEvent(new PropertyCacheSyncEvent(propertyId, status != ActiveStatusEnums.ACTIVE, true));
+        // Persist durable cache + search sync inside the business transaction (C05)
+        outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, property.getDataVersion());
         return "Property status changed to: " + status;
     }
 
@@ -72,36 +75,46 @@ public class ActiveStatusService implements IActiveStatusService {
     public String changeRoomActiveStatusByRoomId(UUID hostId, UUID roomId, ActiveStatusEnums status) {
         RoomEntity room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new NotFoundException("room with id: " + roomId + " not found"));
-        if (!room.getProperty().getHostId().equals(hostId)) {
+        UUID propertyId = room.getProperty().getId();
+        // Lock parent Property first to match updatePropertyStatus lock order (C08)
+        PropertyEntity property = propertyRepository.findByIdForUpdate(propertyId)
+                .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found"));
+        if (!property.getHostId().equals(hostId)) {
             throw new AccessDeniedException("You are not authorise to access this room");
         }
+        // Re-read room after locking parent
+        room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new NotFoundException("room with id: " + roomId + " not found"));
         if (room.getActiveStatusEnums() == status) {
             return "room is already " + status;
         }
         if (status == ActiveStatusEnums.ACTIVE && room.getRoomVerificationStatus() != VerificationStatusEnums.VERIFIED) {
             throw new InvalidException("Room is not verified so you can't activate your room");
         }
-        if (status == ActiveStatusEnums.ACTIVE && room.getProperty().getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
+        if (status == ActiveStatusEnums.ACTIVE && property.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
             throw new InvalidException("Activate Property First");
         }
         room.setActiveStatusEnums(status);
+        long nextVersion = room.nextRoomVersion();
         roomRepository.save(room);
-        UUID propertyId = room.getProperty().getId();
+        property.bumpVersion();
+        propertyRepository.save(property);
 
         if (status == ActiveStatusEnums.ACTIVE) {
             outboxService.enqueueBookingEvent(
                     AddPropertyKafkaConfig.ADD_ROOM_FROM_AVAILABILITY_TOPIC,
-                    buildEvent(room, propertyId, ActiveStatusEnums.ACTIVE));
+                    buildEvent(room, propertyId, ActiveStatusEnums.ACTIVE, nextVersion));
         } else {
             outboxService.enqueueBookingEvent(
                     AddPropertyKafkaConfig.CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_TOPIC,
-                    buildEvent(room, propertyId, ActiveStatusEnums.INACTIVE));
+                    buildEvent(room, propertyId, ActiveStatusEnums.INACTIVE, nextVersion));
         }
-        eventPublisher.publishEvent(new PropertyCacheSyncEvent(propertyId, false, true));
+        outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, property.getDataVersion());
         return "Updated successfully";
     }
 
-    private BookingServiceKafkaEvent buildEvent(RoomEntity room, UUID propertyId, ActiveStatusEnums availabilityStatus) {
+    private BookingServiceKafkaEvent buildEvent(
+            RoomEntity room, UUID propertyId, ActiveStatusEnums availabilityStatus, long roomVersion) {
         return BookingServiceKafkaEvent.builder()
                 .propertyId(propertyId)
                 .roomId(room.getId())
@@ -117,6 +130,7 @@ public class ActiveStatusService implements IActiveStatusService {
                 .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                 .roomActiveStatus(availabilityStatus)
                 .roomVerificationStatus(room.getRoomVerificationStatus())
+                .roomVersion(roomVersion)
                 .build();
     }
 }

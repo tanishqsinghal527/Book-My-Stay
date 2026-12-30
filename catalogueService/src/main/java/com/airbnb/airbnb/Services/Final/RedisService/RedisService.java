@@ -78,17 +78,6 @@ public class RedisService implements IRedisService {
         redisWriteRepository.invalidateFeed();
     }
 
-    @Scheduled(  // cron means at 12:01 AM generate feed
-            cron = "0 1 0 * * *",
-            zone = "Asia/Kolkata"
-    )
-    @Override
-    @Transactional(readOnly = true)
-    public void generateFeed() {
-        List<RedisFeedDTO> feedDTO = buildFeedFromDatabase();
-        redisWriteRepository.saveFeed(feedDTO);
-    }
-
     private List<RedisFeedDTO> buildFeedFromDatabase() {
         List<PropertyEntity> properties = propertyRepository.findTopRatedVerifiedActiveProperties(PageRequest.of(0, FEED_LIMIT));
         List<RedisFeedDTO> feedDTO = new ArrayList<>();
@@ -99,6 +88,30 @@ public class RedisService implements IRedisService {
             }
         }
         return feedDTO;
+    }
+
+    @Scheduled(  // cron means at 12:01 AM generate feed
+            cron = "0 1 0 * * *",
+            zone = "Asia/Kolkata"
+    )
+    @Override
+    @Transactional(readOnly = true)
+    public void generateFeed() {
+        long generation = safeCurrentFeedGeneration();
+        List<RedisFeedDTO> feedDTO = buildFeedFromDatabase();
+        try {
+            redisWriteRepository.saveFeedIfGenerationMatches(feedDTO, generation);
+        } catch (Exception e) {
+            log.warn("Failed to store scheduled feed in Redis: {}", e.getMessage());
+        }
+    }
+
+    private long safeCurrentFeedGeneration() {
+        try {
+            return redisWriteRepository.currentFeedGeneration();
+        } catch (Exception e) {
+            return 0L;
+        }
     }
 
     @Override
@@ -113,8 +126,13 @@ public class RedisService implements IRedisService {
             if (cached != null) {
                 return cached;
             }
+            long generation = safeCurrentFeedGeneration();
             List<RedisFeedDTO> regenerated = buildFeedFromDatabase();
-            redisWriteRepository.saveFeed(regenerated);
+            try {
+                redisWriteRepository.saveFeedIfGenerationMatches(regenerated, generation);
+            } catch (Exception e) {
+                log.warn("Redis unavailable while saving regenerated feed; returning DB result: {}", e.getMessage());
+            }
             return regenerated;
         }
     }

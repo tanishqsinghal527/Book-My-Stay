@@ -59,5 +59,7 @@ public class OutboxEventEntity extends BaseEntity {
 
     private String lockedBy;
 
+    private UUID claimToken;
+
     private Instant publishedAt;
 }

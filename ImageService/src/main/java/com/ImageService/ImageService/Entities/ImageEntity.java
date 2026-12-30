@@ -1,5 +1,6 @@
 package com.ImageService.ImageService.Entities;
 
+import com.ImageService.ImageService.Enums.ImageStatusEnum;
 import com.ImageService.ImageService.Enums.UploadTypeEnum;
 import jakarta.persistence.*;
 import lombok.*;
@@ -16,7 +17,8 @@ import java.util.UUID;
 @NoArgsConstructor
 @Entity
 @Table(name = "ImageEntity", uniqueConstraints = {
-        @UniqueConstraint(name = "uk_image_public_id", columnNames = "publicId")
+        @UniqueConstraint(name = "uk_image_public_id", columnNames = "publicId"),
+        @UniqueConstraint(name = "uk_image_hash_upload_type", columnNames = {"fileHash", "uploadId", "uploadType"})
 })
 public class ImageEntity {
 
@@ -39,6 +41,11 @@ public class ImageEntity {
 
     @Column(nullable = false)
     private String imageUrl;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ImageStatusEnum status = ImageStatusEnum.ACTIVE;
 
     @CreatedDate
     @Column(nullable = false,updatable = false)

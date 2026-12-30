@@ -53,34 +53,38 @@ public class PropertyReadService implements IPropertyReadService {
     //    Host Functions
     //  ---------------
 
-    // All host details are taken from repo only.
     @Override
     public List<HostPropertyDashboardResDTO> getPropertiesByHostId(UUID hostId) {
-        List<PropertyEntity> properties=propertyRepository.findByHostId(hostId)
-                .orElseThrow(()->new NotFoundException("No property found for hostId: "+hostId));
-        List<HostPropertyDashboardResDTO> hostPropertyDashboardRes=new ArrayList<>();
-        for(PropertyEntity property:properties){
-            RegistrationStatusEnums propertyRegistrationStatus=getRegistrationStatusEnums(property.getId());
-            HostPropertyDashboardResDTO hostPropertyDashboardResDTO=hostMapper.toHostPropertyDashboardResDTO(property,propertyRegistrationStatus);
-            hostPropertyDashboardRes.add(hostPropertyDashboardResDTO);
+        List<PropertyEntity> properties = propertyRepository.findByHostId(hostId)
+                .orElseThrow(() -> new NotFoundException("No property found for hostId: " + hostId));
+        if (properties.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> propertyIds = properties.stream().map(PropertyEntity::getId).toList();
+        var statusMap = registrationStepStatusService.getRegistrationStatusesByIds(propertyIds);
+        List<HostPropertyDashboardResDTO> hostPropertyDashboardRes = new ArrayList<>();
+        for (PropertyEntity property : properties) {
+            RegistrationStatusEnums propertyRegistrationStatus = statusMap.get(property.getId());
+            if (propertyRegistrationStatus == null) {
+                throw new NotFoundException("registration for id: " + property.getId() + " has not started yet");
+            }
+            hostPropertyDashboardRes.add(hostMapper.toHostPropertyDashboardResDTO(property, propertyRegistrationStatus));
         }
         return hostPropertyDashboardRes;
     }
 
     @Override
-    public HostPropertyDetailedDashboardResDTO getPropertyDetailsById(UUID hostId,UUID propertyId) {
-        PropertyEntity property=propertyRepository.findById(propertyId)
-                .orElseThrow(()->new NotFoundException("No Property found with id: "+propertyId));
-        if(!property.getHostId().equals(hostId)){
+    public HostPropertyDetailedDashboardResDTO getPropertyDetailsById(UUID hostId, UUID propertyId) {
+        PropertyEntity property = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new NotFoundException("No Property found with id: " + propertyId));
+        if (!property.getHostId().equals(hostId)) {
             throw new AccessDeniedException("You are not authorise to access this property");
         }
-        List<RoomEntity> rooms=property.getRooms();
-        HashMap<UUID,RegistrationStatusEnums> roomRegistrationStatus=new HashMap<>();
-        for(RoomEntity room: rooms){
-            RegistrationStatusEnums status=getRegistrationStatusEnums(room.getId());
-            roomRegistrationStatus.put(room.getId(),status);
-        }
-        return  hostMapper.toHostPropertyDetailedDashboardResDTO(property,roomRegistrationStatus);
+        List<RoomEntity> rooms = property.getRooms() != null ? property.getRooms() : List.of();
+        List<UUID> roomIds = rooms.stream().map(RoomEntity::getId).toList();
+        HashMap<UUID, RegistrationStatusEnums> roomRegistrationStatus = new HashMap<>(
+                registrationStepStatusService.getRegistrationStatusesByIds(roomIds));
+        return hostMapper.toHostPropertyDetailedDashboardResDTO(property, roomRegistrationStatus);
     }
 
     // ----------------
@@ -118,8 +122,14 @@ public class PropertyReadService implements IPropertyReadService {
         log.info("cache miss for property {}", propertyId);
         PropertyEntity property1 = propertyRepository.findById(propertyId)
                 .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found"));
-        if (property1.getPropertyVerificationStatus() != VerificationStatusEnums.VERIFIED
-                || property1.getPropertyStatus() != ActiveStatusEnums.ACTIVE) {
+        boolean dbEligible = property1.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED
+                && property1.getPropertyStatus() == ActiveStatusEnums.ACTIVE
+                && property1.getRooms() != null
+                && property1.getRooms().stream().anyMatch(r ->
+                r.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED
+                        && r.getActiveStatusEnums() == ActiveStatusEnums.ACTIVE
+                        && r.getPricePerNight() > 0);
+        if (!dbEligible) {
             throw new NotFoundException("Property not exist for booking");
         }
         addToKafka(property1);
@@ -183,21 +193,18 @@ public class PropertyReadService implements IPropertyReadService {
         return properties;
     }
 
-    public InterservicePropertyDTO getPropertyByIdForInterserviceCommunication(UUID propertyId){
-        PropertyEntity property=propertyRepository.findById(propertyId)
-                .orElse(null);
-        if(property==null){
-            return null;
+    @Override
+    public InterservicePropertyDTO getPropertyByIdForInterserviceCommunication(UUID propertyId) {
+        PropertyEntity property = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found"));
+        RegistrationStatusEnums propertyRegistrationStatus = registrationStepStatusService.getRegistrationStatusEnums(propertyId);
+        if (propertyRegistrationStatus != RegistrationStatusEnums.COMPLETED) {
+            throw new NotFoundException("Property registration not completed for id: " + propertyId);
         }
-        RegistrationStatusEnums propertyRegistrationStatus=registrationStepStatusService.getRegistrationStatusEnums(propertyId);
-        if(propertyRegistrationStatus!=RegistrationStatusEnums.COMPLETED){
-            return null;
-        }
-        HashMap<UUID,RegistrationStatusEnums> map=new HashMap<>();
-        for(RoomEntity room : property.getRooms()){
-            RegistrationStatusEnums roomRegistrationStatus=registrationStepStatusService.getRegistrationStatusEnums(room.getId());
-            map.put(room.getId(),roomRegistrationStatus);
-        }
-        return interserviceRoomMapper.toInterservicePropertyDTO(property,map);
+        List<RoomEntity> rooms = property.getRooms() != null ? property.getRooms() : List.of();
+        List<UUID> roomIds = rooms.stream().map(RoomEntity::getId).toList();
+        HashMap<UUID, RegistrationStatusEnums> map = new HashMap<>(
+                registrationStepStatusService.getRegistrationStatusesByIds(roomIds));
+        return interserviceRoomMapper.toInterservicePropertyDTO(property, map);
     }
 }

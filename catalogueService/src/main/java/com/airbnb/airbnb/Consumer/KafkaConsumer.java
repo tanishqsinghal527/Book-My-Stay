@@ -3,6 +3,7 @@ package com.airbnb.airbnb.Consumer;
 import com.airbnb.airbnb.Configuration.AddPropertyKafkaConfig;
 import com.airbnb.airbnb.DTO.KafkaEvent.BookingServiceKafkaEvent;
 import com.airbnb.airbnb.Entities.ProcessedEventEntity;
+import com.airbnb.airbnb.Exceptions.Exception.ConflictException;
 import com.airbnb.airbnb.Exceptions.Exception.NonRetryableEventException;
 import com.airbnb.airbnb.Gateway.IBookingServiceGateway;
 import com.airbnb.airbnb.Gateway.IImageServiceGateway;
@@ -10,6 +11,7 @@ import com.airbnb.airbnb.Repository.WriteRepositories.ProcessedEventRepository;
 import com.airbnb.airbnb.Services.Final.ElasticSearchService.IElasticSearchService;
 import com.airbnb.airbnb.Services.Final.ImageCleanupService;
 import com.airbnb.airbnb.Services.Final.RedisService.IRedisService;
+import com.airbnb.airbnb.Services.Final.RoomService.RoomModifyService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class KafkaConsumer {
     private final ImageCleanupService imageCleanupService;
     private final IElasticSearchService elasticSearchService;
     private final ProcessedEventRepository processedEventRepository;
+    private final RoomModifyService roomModifyService;
 
     private UUID parseOptionalEventId(String eventIdHeader) {
         if (eventIdHeader == null || eventIdHeader.isBlank()) {
@@ -122,6 +125,9 @@ public class KafkaConsumer {
             return;
         }
         BookingServiceKafkaEvent event = parseBookingEvent(payload);
+        if (event.getEventId() == null) {
+            event.setEventId(eventId);
+        }
         bookingServiceGateway.deleteRoomFromAvailability(event);
         markProcessed(eventId, AddPropertyKafkaConfig.DELETE_ROOM_FROM_AVAILABILITY_TOPIC);
     }
@@ -142,6 +148,9 @@ public class KafkaConsumer {
             return;
         }
         BookingServiceKafkaEvent event = parseBookingEvent(payload);
+        if (event.getEventId() == null) {
+            event.setEventId(eventId);
+        }
         bookingServiceGateway.addRoomsForAvailability(event);
         markProcessed(eventId, AddPropertyKafkaConfig.ADD_ROOM_FROM_AVAILABILITY_TOPIC);
     }
@@ -162,7 +171,17 @@ public class KafkaConsumer {
             return;
         }
         BookingServiceKafkaEvent event = parseBookingEvent(payload);
-        bookingServiceGateway.changeAvailabilityStatus(event);
+        if (event.getEventId() == null) {
+            event.setEventId(eventId);
+        }
+        try {
+            bookingServiceGateway.changeAvailabilityStatus(event);
+            roomModifyService.confirmStockSynced(event.getRoomId(), event.getNoOfRooms(), event.getRoomVersion());
+        } catch (ConflictException conflictEx) {
+            log.warn("BookingService rejected stock update for roomId={}: {}; compensating catalogueService",
+                    event.getRoomId(), conflictEx.getMessage());
+            roomModifyService.revertRejectedStockChange(event.getRoomId(), event.getRoomVersion(), conflictEx.getMessage());
+        }
         markProcessed(eventId, AddPropertyKafkaConfig.CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_TOPIC);
     }
 

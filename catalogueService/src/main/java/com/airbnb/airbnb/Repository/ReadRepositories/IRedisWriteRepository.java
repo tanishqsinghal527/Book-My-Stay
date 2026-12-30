@@ -15,4 +15,13 @@ public interface IRedisWriteRepository {
     public void saveFeed(List<RedisFeedDTO> feed);
 
     public void invalidateFeed();
+
+    default long currentFeedGeneration() {
+        return 0L;
+    }
+
+    default boolean saveFeedIfGenerationMatches(List<RedisFeedDTO> feed, long expectedGeneration) {
+        saveFeed(feed);
+        return true;
+    }
 }
