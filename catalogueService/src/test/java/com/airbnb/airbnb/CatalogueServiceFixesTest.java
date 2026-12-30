@@ -19,6 +19,7 @@ import com.airbnb.airbnb.Enums.*;
 import com.airbnb.airbnb.Events.OutboxService;
 import com.airbnb.airbnb.Events.PropertyCacheSyncEvent;
 import com.airbnb.airbnb.Exceptions.Exception.*;
+import com.airbnb.airbnb.Gateway.AuthServiceGateway;
 import com.airbnb.airbnb.Gateway.IBookingGateway;
 import com.airbnb.airbnb.Gateway.IBookingServiceGateway;
 import com.airbnb.airbnb.Gateway.IImageGateway;
@@ -30,6 +31,8 @@ import com.airbnb.airbnb.Mappers.UserMapper;
 import com.airbnb.airbnb.Repository.ReadRepositories.IRedisReadRepository;
 import com.airbnb.airbnb.Repository.ReadRepositories.IRedisWriteRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.AmenityRepository;
+import com.airbnb.airbnb.Repository.WriteRepositories.OutboxEventRepository;
+import com.airbnb.airbnb.Repository.WriteRepositories.ProcessedEventRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.RegistrationStepStatusRepository;
 import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
@@ -390,8 +393,9 @@ class CatalogueServiceFixesTest {
         IImageServiceGateway imageGateway = mock(IImageServiceGateway.class);
         ImageCleanupService cleanupService = mock(ImageCleanupService.class);
         IElasticSearchService esService = mock(IElasticSearchService.class);
+        ProcessedEventRepository processedRepo = mock(ProcessedEventRepository.class);
         KafkaConsumer consumer = new KafkaConsumer(redisService, new ObjectMapper(), bookingGateway,
-                imageGateway, cleanupService, esService);
+                imageGateway, cleanupService, esService, processedRepo);
 
         when(cleanupService.isPublicIdStillReferenced("kept-img")).thenReturn(true);
         consumer.deleteImagesConsumeEvent("kept-img");
@@ -402,6 +406,12 @@ class CatalogueServiceFixesTest {
         assertThrows(DownstreamServiceException.class, () -> consumer.deleteImagesConsumeEvent("unused-img"));
 
         assertThrows(NonRetryableEventException.class, () -> consumer.deleteFromAvailabilityConsumeEvent("{bad-json"));
+
+        // Duplicate x-event-id is skipped idempotently
+        UUID dupEventId = UUID.randomUUID();
+        when(processedRepo.existsById(dupEventId)).thenReturn(true);
+        consumer.deleteImagesConsumeEvent("unused-img", dupEventId.toString());
+        verify(imageGateway, times(1)).deleteImageByPublicId("unused-img");
     }
 
     @Test
@@ -544,20 +554,24 @@ class CatalogueServiceFixesTest {
     }
 
     @Test
-    void propertyReadServiceReturnsNullHostNameInsteadOfPlaceholder() {
+    void propertyReadServiceResolvesRealHostDisplayNameAndRejectsStaleCacheWrite() {
         PropertyRepository propRepo = mock(PropertyRepository.class);
         IRedisService redisService = mock(IRedisService.class);
+        AuthServiceGateway authGateway = mock(AuthServiceGateway.class);
         PropertyReadService service = new PropertyReadService(propRepo, redisService,
                 new com.airbnb.airbnb.Mappers.HostMapper(),
                 mock(ElasticSearchService.class),
                 new UserMapper(),
                 mock(IRegistrationStepStatusService.class),
                 mock(com.airbnb.airbnb.Producers.KafkaProducer.class),
-                new InterserviceMapper());
+                new InterserviceMapper(),
+                authGateway);
 
         UUID propId = UUID.randomUUID();
+        UUID hostId = UUID.randomUUID();
         PropertyEntity prop = PropertyEntity.builder()
                 .id(propId)
+                .hostId(hostId)
                 .propertyStatus(ActiveStatusEnums.ACTIVE)
                 .propertyVerificationStatus(VerificationStatusEnums.VERIFIED)
                 .propertyAmenities(List.of())
@@ -566,8 +580,42 @@ class CatalogueServiceFixesTest {
                 .build();
         when(redisService.getPropertyById(propId)).thenReturn(null);
         when(propRepo.findById(propId)).thenReturn(Optional.of(prop));
+        when(authGateway.getHostDisplayName(hostId)).thenReturn("Aarav Sharma");
 
         var res = service.getPropertyByIdForUser(propId);
-        assertNull(res.getHostName());
+        assertEquals("Aarav Sharma", res.getHostName());
+
+        // Stale cache write (older version) must not overwrite newer version
+        IRedisReadRepository readRepo = mock(IRedisReadRepository.class);
+        IRedisWriteRepository writeRepo = mock(IRedisWriteRepository.class);
+        RedisService rs = new RedisService(readRepo, writeRepo, propRepo,
+                new com.airbnb.airbnb.Mappers.RedisMapper(), new FeedMapper());
+        prop.setDataVersion(1L);
+        prop.setRooms(List.of(RoomEntity.builder()
+                .activeStatusEnums(ActiveStatusEnums.ACTIVE)
+                .roomVerificationStatus(VerificationStatusEnums.VERIFIED)
+                .pricePerNight(1200.0)
+                .roomAmenities(List.of())
+                .roomImagesURL(List.of())
+                .build()));
+        when(readRepo.findPropertyById(propId)).thenReturn(
+                com.airbnb.airbnb.DTO.RedisDTOS.RedisPropertyDetailedDTO.builder()
+                        .propertyId(propId)
+                        .dataVersion(5L)
+                        .build());
+
+        rs.writeByPropertyId(propId);
+        verify(writeRepo, never()).writePropertyDetailedDTO(any());
+    }
+
+    @Test
+    void outboxAtomicClaimPreventsDuplicateDispatch() {
+        OutboxEventRepository repo = mock(OutboxEventRepository.class);
+        com.airbnb.airbnb.Events.OutboxTransactionService txService =
+                new com.airbnb.airbnb.Events.OutboxTransactionService(repo);
+        UUID eventId = UUID.randomUUID();
+        when(repo.claimEvent(eq(eventId), anyString(), any(), any())).thenReturn(0);
+        assertTrue(txService.claimForProcessing(eventId, "worker-1",
+                java.time.Instant.now(), java.time.Instant.now().minusSeconds(60)).isEmpty());
     }
 }

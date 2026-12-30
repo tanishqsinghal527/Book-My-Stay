@@ -30,19 +30,21 @@ public interface AvailabilityRepo extends JpaRepository<AvailabilityEntity, UUID
                                              @Param("checkOutDate") LocalDate checkOutDate);
 
 
-    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left - 1 WHERE room_id = :roomId AND " +
-            "date >= :checkInDate AND date < :checkOutDate AND no_of_rooms_left > 0",nativeQuery = true)
-    @Modifying
-    Long reserveInventory(@Param("roomId") UUID roomId,
-                                       @Param("checkInDate") LocalDate checkInDate,
-                                       @Param("checkOutDate") LocalDate checkOutDate);
+    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left - :quantity WHERE room_id = :roomId AND " +
+            "date >= :checkInDate AND date < :checkOutDate AND no_of_rooms_left >= :quantity", nativeQuery = true)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    int reserveInventory(@Param("roomId") UUID roomId,
+                         @Param("checkInDate") LocalDate checkInDate,
+                         @Param("checkOutDate") LocalDate checkOutDate,
+                         @Param("quantity") int quantity);
 
-    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left + 1 WHERE room_id = :roomId " +
-            "AND date >= :checkInDate AND date < :checkOutDate",nativeQuery = true)
-    @Modifying
-    Long releaseReservation(@Param("roomId") UUID roomId,
-                            @Param("checkInDate") LocalDate checkInDate,
-                            @Param("checkOutDate") LocalDate checkOutDate);
+    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left + :quantity WHERE room_id = :roomId " +
+            "AND date >= :checkInDate AND date < :checkOutDate", nativeQuery = true)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    int releaseReservation(@Param("roomId") UUID roomId,
+                           @Param("checkInDate") LocalDate checkInDate,
+                           @Param("checkOutDate") LocalDate checkOutDate,
+                           @Param("quantity") int quantity);
 
     AvailabilityEntity findByRoomIdAndDate(UUID roomId,LocalDate date);
 

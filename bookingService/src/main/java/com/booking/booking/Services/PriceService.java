@@ -30,11 +30,26 @@ public class PriceService implements IPriceService {
         List<PriceDTO> priceDetails=new ArrayList<>();
         double totalAccommodationCost=0.0;
         double totalGstAmount=0.0;
-        for(RoomPriceCalculationReqDTO requestedRooms : dto.getRooms()){
-            RoomResDTO room=validatedRoomsMap.get(requestedRooms.getRoomId());
-            LocalDate checkInDate=requestedRooms.getCheckInDate();
-            LocalDate checkOutDate=requestedRooms.getCheckOutDate();
-            long totalNights= ChronoUnit.DAYS.between(checkInDate,checkOutDate);
+        LocalDate today = LocalDate.now();
+        for (RoomPriceCalculationReqDTO requestedRooms : dto.getRooms()) {
+            RoomResDTO room = validatedRoomsMap.get(requestedRooms.getRoomId());
+            LocalDate checkInDate = requestedRooms.getCheckInDate();
+            LocalDate checkOutDate = requestedRooms.getCheckOutDate();
+            if (checkInDate == null || checkOutDate == null || checkInDate.isBefore(today) || !checkOutDate.isAfter(checkInDate)) {
+                throw new com.booking.booking.Exceptions.InvalidBookingException("Invalid check-in/check-out date range");
+            }
+            if (requestedRooms.getNoOfRooms() <= 0) {
+                throw new com.booking.booking.Exceptions.InvalidBookingException("noOfRooms must be greater than 0");
+            }
+            if (requestedRooms.getNoOfAdults() <= 0
+                    || requestedRooms.getNoOfChildren() < 0
+                    || requestedRooms.getNoOfInfants() < 0
+                    || requestedRooms.getNoOfAdults() > room.getMaxAdults() * requestedRooms.getNoOfRooms()
+                    || requestedRooms.getNoOfChildren() > room.getMaxChildren() * requestedRooms.getNoOfRooms()
+                    || requestedRooms.getNoOfInfants() > room.getMaxInfants() * requestedRooms.getNoOfRooms()) {
+                throw new com.booking.booking.Exceptions.InvalidBookingException("Guest count exceeds capacity for room " + room.getRoomId());
+            }
+            long totalNights = ChronoUnit.DAYS.between(checkInDate, checkOutDate);
             PriceDTO priceBreakdown=makePriceDTO(requestedRooms.getRoomId(),room.getRoomType(),requestedRooms.getNoOfRooms(),room.getPricePerNight(),totalNights);
             totalAccommodationCost+=priceBreakdown.getAccommodationCost();
             totalGstAmount+=priceBreakdown.getGstAmount();

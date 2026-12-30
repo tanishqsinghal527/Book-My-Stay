@@ -45,24 +45,29 @@ public class CancelRoomRegistration implements IRoomSteps {
             throw new AccessDeniedException("You are not authorise to access this room");
         }
 
-        RegistrationStatusEnums registrationStatusEnums = registrationStepStatusService.getRegistrationStatusEnums(registrationId);
-        if (registrationStatusEnums == RegistrationStatusEnums.COMPLETED) {
-            throw new ConflictException("Registration already completed. So can't cancel it.");
+        List<RegistrationStepStatusEntity> lockedSteps = registrationStepStatusRepository
+                .findForUpdateByRegistrationId(registrationId);
+        if (lockedSteps == null || lockedSteps.isEmpty()) {
+            throw new NotFoundException("Registration for room with id: " + registrationId + " has not started yet.");
         }
-        if (registrationStatusEnums == RegistrationStatusEnums.CANCELLED) {
+        boolean anyCancelled = lockedSteps.stream()
+                .anyMatch(s -> s.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.CANCELLED);
+        if (anyCancelled) {
             throw new ConflictException("Registration already cancelled.");
         }
-        List<RegistrationStepStatusEntity> entities = registrationStepStatusRepository
-                .findByRegistrationIdAndRegistrationType(registrationId, RegistrationTypeEnums.ROOM);
-        if (entities == null || entities.isEmpty()) {
-            throw new NotFoundException("Registration for room with id: " + registrationId + " has not started yet.");
+        boolean allCompleted = lockedSteps.stream()
+                .allMatch(s -> s.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.COMPLETED);
+        if (allCompleted) {
+            throw new ConflictException("Registration already completed. So can't cancel it.");
         }
 
         Set<String> imagePublicIds = imageCleanupService.collectRoomImagePublicIds(room);
 
-        for (RegistrationStepStatusEntity entity : entities) {
-            entity.setRegistrationStepStatusEnum(RegistrationStepStatusEnums.CANCELLED);
-            registrationStepStatusRepository.save(entity);
+        for (RegistrationStepStatusEntity entity : lockedSteps) {
+            if (entity.getRegistrationType() == RegistrationTypeEnums.ROOM) {
+                entity.setRegistrationStepStatusEnum(RegistrationStepStatusEnums.CANCELLED);
+                registrationStepStatusRepository.save(entity);
+            }
         }
         PropertyEntity property = room.getProperty();
         property.getRooms().remove(room);

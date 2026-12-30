@@ -22,7 +22,7 @@ public class ImageController {
     private final IValidateService validateService;
 
     @PostMapping("/upload")
-    public ResponseEntity<?> uploadImage(@RequestBody UploadImageReqDTO dto){
+    public ResponseEntity<?> uploadImage(@ModelAttribute UploadImageReqDTO dto){
         UploadImageResDTO data=imageService.uploadImage(dto);
         return ResponseEntity.status(HttpStatus.OK).body(data);
     }

@@ -42,4 +42,31 @@ class ValidateServiceFixesTest {
                 "https://example.com/a.jpg", "missing", "prop-1", UploadTypeEnum.PROPERTY);
         assertFalse(missing.isExist());
     }
+
+    @Test
+    void uploadRejectsUnsupportedContentTypeAndBlankUploadId() {
+        com.ImageService.ImageService.Service.ImageService imageService =
+                new com.ImageService.ImageService.Service.ImageService(
+                        mock(com.cloudinary.Cloudinary.class),
+                        mock(com.ImageService.ImageService.Utility.IImageUtility.class),
+                        mock(ImageRepo.class));
+
+        org.springframework.mock.web.MockMultipartFile pdfFile =
+                new org.springframework.mock.web.MockMultipartFile(
+                        "file", "doc.pdf", "application/pdf", new byte[]{1, 2, 3});
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                imageService.uploadImage(com.ImageService.ImageService.DTO.UploadImageReqDTO.builder()
+                        .uploadId("prop-1")
+                        .uploadType(UploadTypeEnum.PROPERTY)
+                        .multipartFile(pdfFile)
+                        .build()));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                imageService.uploadImage(com.ImageService.ImageService.DTO.UploadImageReqDTO.builder()
+                        .uploadId(" ")
+                        .uploadType(UploadTypeEnum.PROPERTY)
+                        .multipartFile(pdfFile)
+                        .build()));
+    }
 }

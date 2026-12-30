@@ -24,17 +24,28 @@ public class BookingReadService implements IBookingReadService{
     private final BookingReadMapper bookingReadMapper;
     private final IPriceUtil priceUtil;
 
+    private void validatePagination(int pageSize, int pageNum) {
+        if (pageNum < 0) {
+            throw new com.booking.booking.Exceptions.InvalidBookingException("pageNum must be >= 0");
+        }
+        if (pageSize <= 0 || pageSize > 100) {
+            throw new com.booking.booking.Exceptions.InvalidBookingException("pageSize must be between 1 and 100");
+        }
+    }
+
     @Override
     public List<BookingReadDTO> getMyBooking(UUID userId, StayStatusEnums stayStatus, int pageSize, int pageNum) {
-        Pageable page= PageRequest.of(pageNum,pageSize);
-        List<BookingViewEntity> bookings=bookingViewRepo.findByUserIdAndStayStatus(userId,stayStatus,page);
+        validatePagination(pageSize, pageNum);
+        Pageable page = PageRequest.of(pageNum, pageSize);
+        List<BookingViewEntity> bookings = bookingViewRepo.findByUserIdAndStayStatus(userId, stayStatus, page);
         return getBookings(bookings);
     }
 
     @Override
-    public List<BookingReadDTO> getBookingByPropertyId(UUID hostId,UUID propertyId, StayStatusEnums stayStatus, int pageSize, int pageNum) {
-        Pageable page= PageRequest.of(pageNum,pageSize);
-        List<BookingViewEntity> bookings=bookingViewRepo.findByPropertyIdAndStayStatus(propertyId,stayStatus,page);
+    public List<BookingReadDTO> getBookingByPropertyId(UUID hostId, UUID propertyId, StayStatusEnums stayStatus, int pageSize, int pageNum) {
+        validatePagination(pageSize, pageNum);
+        Pageable page = PageRequest.of(pageNum, pageSize);
+        List<BookingViewEntity> bookings = bookingViewRepo.findByPropertyIdAndHostIdAndStayStatus(propertyId, hostId, stayStatus, page);
         return getBookings(bookings);
     }
 

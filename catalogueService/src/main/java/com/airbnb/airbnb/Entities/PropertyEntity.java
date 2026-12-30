@@ -74,5 +74,14 @@ public class PropertyEntity extends BaseEntity {
     @Column(nullable = false)
     private ActiveStatusEnums propertyStatus= ActiveStatusEnums.INACTIVE;
 
+    @Builder.Default
+    @Column(name = "data_version", nullable = false)
+    private Long dataVersion = 0L;
+
+    @PreUpdate
+    public void bumpVersion() {
+        this.dataVersion = (this.dataVersion == null ? 0L : this.dataVersion) + 1L;
+    }
+
     }
 

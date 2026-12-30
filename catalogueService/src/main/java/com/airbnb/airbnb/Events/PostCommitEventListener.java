@@ -34,7 +34,12 @@ public class PostCommitEventListener {
                 redisService.invalidateFeed();
             }
         } catch (Exception e) {
-            log.warn("Redis invalidation failed for property {} after commit", event.propertyId(), e);
+            log.warn("Redis invalidation failed for property {} after commit; scheduling durable retry", event.propertyId(), e);
+            try {
+                outboxService.enqueueFreshRedisInvalidation(event.propertyId(), event.refreshFeed());
+            } catch (Exception outboxEx) {
+                log.error("Failed to enqueue Redis invalidation retry for property {}", event.propertyId(), outboxEx);
+            }
         }
 
         try {
@@ -44,10 +49,9 @@ public class PostCommitEventListener {
                 elasticSearchService.upsertPropertyById(event.propertyId());
             }
         } catch (Exception e) {
-            log.error("Elasticsearch sync failed for property {} after commit; scheduling retry via outbox",
-                    event.propertyId(), e);
+            log.error("Elasticsearch sync failed for property {} after commit; scheduling durable retry", event.propertyId(), e);
             try {
-                outboxService.enqueueSearchSync(event.propertyId());
+                outboxService.enqueueFreshSearchAndCacheSync(event.propertyId());
             } catch (Exception outboxEx) {
                 log.error("Failed to enqueue Elasticsearch retry for property {}", event.propertyId(), outboxEx);
             }

@@ -15,7 +15,9 @@ import java.util.UUID;
 @AllArgsConstructor
 @NoArgsConstructor
 @Entity
-@Table(name = "ImageEntity")
+@Table(name = "ImageEntity", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_image_public_id", columnNames = "publicId")
+})
 public class ImageEntity {
 
     @Id

@@ -3,48 +3,59 @@ package com.authService.authService.Service;
 import com.authService.authService.DTOS.*;
 import com.authService.authService.Entity.UserEntity;
 import com.authService.authService.Enums.UserRolesEnums;
-import com.authService.authService.Exceptions.AccessDeniedException;
 import com.authService.authService.Exceptions.InvalidException;
 import com.authService.authService.Exceptions.NotFoundException;
-import com.authService.authService.Util.JwtUtil;
 import com.authService.authService.Repositories.UserRepo;
+import com.authService.authService.Util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.parameters.P;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class RegisterService implements IRegisterService{
+public class RegisterService implements IRegisterService {
 
     private final UserRepo userRepo;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final AuthenticationManager authenticationManager;
 
-    @Override
-    public RegisterUserResDTO registerUser(RegisterUserReqDTO dto){
-        String email=dto.getEmail().trim();
-        UserEntity isExist=userRepo.findByEmail(email).orElse(null);
-        log.info("user exist : {}",isExist);
-        if(isExist!=null){
-            throw new InvalidException("User with this username already exist");
+    private String normalizeEmail(String email) {
+        if (email == null || email.isBlank()) {
+            throw new InvalidException("Email is required");
         }
-        List<UserRolesEnums> roles=new ArrayList<>();
+        return email.trim().toLowerCase();
+    }
+
+    @Override
+    @Transactional
+    public RegisterUserResDTO registerUser(RegisterUserReqDTO dto) {
+        if (dto == null || dto.getFirstName() == null || dto.getFirstName().isBlank()
+                || dto.getLastName() == null || dto.getLastName().isBlank()
+                || dto.getPassword() == null || dto.getPassword().isBlank()) {
+            throw new InvalidException("firstName, lastName, email and password are required");
+        }
+        String email = normalizeEmail(dto.getEmail());
+        if (userRepo.findByEmail(email).isPresent()) {
+            throw new InvalidException("User with this email already exists");
+        }
+        List<UserRolesEnums> roles = new ArrayList<>();
         roles.add(UserRolesEnums.GUEST);
-        UserEntity user=UserEntity.builder()
-                .firstName(dto.getFirstName())
-                .lastName(dto.getLastName())
+        UserEntity user = UserEntity.builder()
+                .firstName(dto.getFirstName().trim())
+                .lastName(dto.getLastName().trim())
                 .email(email)
                 .password(passwordEncoder.encode(dto.getPassword()))
                 .roles(roles)
@@ -54,38 +65,31 @@ public class RegisterService implements IRegisterService{
                 .message("User registered successfully")
                 .build();
     }
+
     @Override
-    public LoginResDTO login(LoginReqDTO dto){
-        log.info("we are in login service");
-        try {
-            authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(dto.getEmail(), dto.getPassword()));
-        } catch (Exception e) {
-            e.printStackTrace();
-            throw e;
+    public LoginResDTO login(LoginReqDTO dto) {
+        if (dto == null || dto.getPassword() == null || dto.getPassword().isBlank()) {
+            throw new InvalidException("Email and password are required");
         }
-        log.info("authenticated");
-        String email=dto.getEmail().trim();
+        String email = normalizeEmail(dto.getEmail());
+        authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(email, dto.getPassword()));
         UserEntity user = userRepo.findByEmail(email)
                 .orElseThrow(() -> new NotFoundException("User with email: " + email + " not found"));
-        String token=jwtUtil.generateToken(user);
+        String token = jwtUtil.generateToken(user);
         return LoginResDTO.builder()
                 .email(email)
                 .token(token)
                 .build();
     }
 
-    // fetching user profile from db as db is the only source of truth
     @Override
-    public GetUserProfileResDTO getUserProfile(){
+    @Transactional(readOnly = true)
+    public GetUserProfileResDTO getUserProfile() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if(auth==null){
-            throw new NotFoundException("unable to fetch authentication from security context");
+        if (auth == null || !(auth.getPrincipal() instanceof UserDetails userDetails)) {
+            throw new NotFoundException("Unable to fetch user details from security context");
         }
-        UserDetails userDetails = (UserDetails) auth.getPrincipal();
-        if(userDetails==null){
-            throw new NotFoundException("unable to fetch user details from security context");
-        }
-        String email = userDetails.getUsername().trim();
+        String email = normalizeEmail(userDetails.getUsername());
         UserEntity user = userRepo.findByEmail(email)
                 .orElseThrow(() -> new NotFoundException("User with email: " + email + " not found"));
         return GetUserProfileResDTO.builder()
@@ -97,28 +101,27 @@ public class RegisterService implements IRegisterService{
     }
 
     @Override
-    public String becomeHost(){
+    @Transactional
+    public String becomeHost() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if(auth==null){
-            throw new NotFoundException("unable to fetch authentication from security context");
+        if (auth == null || !(auth.getPrincipal() instanceof UserDetails userDetails)) {
+            throw new NotFoundException("Unable to fetch user details from security context");
         }
-        UserDetails userDetails = (UserDetails) auth.getPrincipal();
-        if(userDetails==null){
-            throw new NotFoundException("unable to fetch user details from security context");
-        }
-        String email = userDetails.getUsername().trim();
-        return assignRoleToUser(email.trim(),UserRolesEnums.HOST);
+        String email = normalizeEmail(userDetails.getUsername());
+        return assignRoleToUser(email, UserRolesEnums.HOST);
     }
 
     @Override
+    @Transactional
     public String assignRoleToUser(String email, UserRolesEnums role) {
-        String normalisedEmail=email.trim();
+        if (role == null) {
+            throw new InvalidException("Role is required");
+        }
+        String normalisedEmail = normalizeEmail(email);
         UserEntity user = userRepo.findByEmail(normalisedEmail)
                 .orElseThrow(() -> new NotFoundException("User with email: " + normalisedEmail + " not found"));
-        for(UserRolesEnums userRole : user.getRoles()){
-            if(userRole==role){
-                throw new InvalidException("User with email: "+normalisedEmail+" is already a "+role);
-            }
+        if (user.getRoles().contains(role)) {
+            throw new InvalidException("User with email: " + normalisedEmail + " is already a " + role);
         }
         user.getRoles().add(role);
         userRepo.save(user);
@@ -126,16 +129,26 @@ public class RegisterService implements IRegisterService{
     }
 
     @Override
+    @Transactional
     public String removeRole(String email, UserRolesEnums role) {
-        String normalisedEmail=email.trim();
+        if (role == null) {
+            throw new InvalidException("Role is required");
+        }
+        String normalisedEmail = normalizeEmail(email);
         UserEntity user = userRepo.findByEmail(normalisedEmail)
                 .orElseThrow(() -> new NotFoundException("User with email: " + normalisedEmail + " not found"));
-        boolean roleExisted =user.getRoles().remove(role);
-        if(!roleExisted ){
-            throw new InvalidException("User with email: "+normalisedEmail+" does not have role: "+role);
+        boolean roleExisted = user.getRoles().remove(role);
+        if (!roleExisted) {
+            throw new InvalidException("User with email: " + normalisedEmail + " does not have role: " + role);
         }
         userRepo.save(user);
         return "Role removed successfully";
     }
 
+    @Transactional(readOnly = true)
+    public String getUserDisplayNameById(UUID userId) {
+        UserEntity user = userRepo.findById(userId)
+                .orElseThrow(() -> new NotFoundException("User with id: " + userId + " not found"));
+        return (user.getFirstName() + " " + user.getLastName()).trim();
+    }
 }

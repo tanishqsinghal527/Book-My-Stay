@@ -95,6 +95,8 @@ public class RedisMapper implements IRedisMapper {
         }
         return RedisPropertyDetailedDTO.builder()
                 .propertyId(property.getId())
+                .hostId(property.getHostId())
+                .dataVersion(property.getDataVersion() != null ? property.getDataVersion() : 0L)
                 .propertyType(property.getPropertyType())
                 .propertyName(property.getPropertyName())
                 .licenceNum(property.getLicenceNum())

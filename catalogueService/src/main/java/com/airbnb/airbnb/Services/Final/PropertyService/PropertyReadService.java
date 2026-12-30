@@ -12,6 +12,7 @@ import com.airbnb.airbnb.Entities.*;
 import com.airbnb.airbnb.Enums.*;
 import com.airbnb.airbnb.Exceptions.Exception.AccessDeniedException;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
+import com.airbnb.airbnb.Gateway.AuthServiceGateway;
 import com.airbnb.airbnb.Mappers.HostMapper;
 import com.airbnb.airbnb.Mappers.IInterserviceRoomMapper;
 import com.airbnb.airbnb.Mappers.UserMapper;
@@ -42,6 +43,7 @@ public class PropertyReadService implements IPropertyReadService {
     private final IRegistrationStepStatusService registrationStepStatusService;
     private final KafkaProducer kafkaProducer;
     private final IInterserviceRoomMapper interserviceRoomMapper;
+    private final AuthServiceGateway authServiceGateway;
 
     private RegistrationStatusEnums getRegistrationStatusEnums(UUID registrationId){
        return registrationStepStatusService.getRegistrationStatusEnums(registrationId);
@@ -108,7 +110,8 @@ public class PropertyReadService implements IPropertyReadService {
                             && r.getPricePerNight() > 0);
             if (eligible) {
                 log.info("cache hit for property {}", propertyId);
-                return userMapper.toUserDetailedPropertyDTO(property, null);
+                String hostName = authServiceGateway.getHostDisplayName(property.getHostId());
+                return userMapper.toUserDetailedPropertyDTO(property, hostName);
             }
             redisService.deletePropertyById(propertyId);
         }
@@ -120,7 +123,8 @@ public class PropertyReadService implements IPropertyReadService {
             throw new NotFoundException("Property not exist for booking");
         }
         addToKafka(property1);
-        return userMapper.toUserDetailedPropertyDTO(property1, null);
+        String hostName = authServiceGateway.getHostDisplayName(property1.getHostId());
+        return userMapper.toUserDetailedPropertyDTO(property1, hostName);
     }
 
     private void addToKafka(PropertyEntity property) {

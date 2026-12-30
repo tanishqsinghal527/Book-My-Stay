@@ -38,5 +38,9 @@ public interface RegistrationStepStatusRepository extends JpaRepository<Registra
 
     List<RegistrationStepStatusEntity> findByRegistrationId(UUID registrationId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM RegistrationStepStatusEntity r WHERE r.registrationId = :registrationId")
+    List<RegistrationStepStatusEntity> findForUpdateByRegistrationId(@Param("registrationId") UUID registrationId);
+
     long countByRegistrationId(UUID registrationId);
 }

@@ -2,7 +2,6 @@ package com.authService.authService.Service;
 
 import com.authService.authService.Entity.UserEntity;
 import com.authService.authService.Enums.UserRolesEnums;
-import com.authService.authService.Exceptions.NotFoundException;
 import com.authService.authService.Repositories.UserRepo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,24 +25,24 @@ public class UserService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        UserEntity user=userRepo.findByEmail(email)
-                .orElseThrow(()->new NotFoundException("user with email: "+email+" not found"));
-        List<GrantedAuthority> roles=getRoleList(user.getRoles());
-        log.info("user Details {}",roles);
+        String normalizedEmail = email != null ? email.trim().toLowerCase() : "";
+        UserEntity user = userRepo.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new UsernameNotFoundException("User with email: " + normalizedEmail + " not found"));
+        List<GrantedAuthority> roles = getRoleList(user.getRoles());
         return User.builder()
-                .username(email)
+                .username(user.getEmail())
                 .password(user.getPassword())
                 .authorities(roles)
                 .build();
     }
 
-    public List<GrantedAuthority> getRoleList(List<UserRolesEnums> roles){
-        List<GrantedAuthority> grantedAuthorities=new ArrayList<>();
-        for(UserRolesEnums role: roles){
-            GrantedAuthority grantedAuthority=new SimpleGrantedAuthority("ROLE_"+role.toString());
-            grantedAuthorities.add(grantedAuthority);
+    public List<GrantedAuthority> getRoleList(List<UserRolesEnums> roles) {
+        List<GrantedAuthority> grantedAuthorities = new ArrayList<>();
+        if (roles != null) {
+            for (UserRolesEnums role : roles) {
+                grantedAuthorities.add(new SimpleGrantedAuthority("ROLE_" + role.name()));
+            }
         }
         return grantedAuthorities;
     }
-
 }

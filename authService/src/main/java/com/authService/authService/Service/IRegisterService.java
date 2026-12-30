@@ -21,4 +21,6 @@ public interface IRegisterService {
 
     public GetUserProfileResDTO getUserProfile();
 
+    public String getUserDisplayNameById(java.util.UUID userId);
+
     }

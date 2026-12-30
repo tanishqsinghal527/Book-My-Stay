@@ -1,38 +1,50 @@
-version: "3"
+version: "3.8"
 networks:
   communication-channel:
     driver: bridge
 services:
   Auth-Service:
     build: ./authService
+    environment:
+      BOOKING_SERVICE_URL: http://Booking-Service:8082
+      CATALOGUE_SERVICE_URL: http://Catalogue-Service:8081
+      IMAGE_SERVICE_URL: http://Image-Service:8083
+      AUTH_DB_URL: ${AUTH_DB_URL:-jdbc:mysql://host.docker.internal:3306/userDb}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-dev-internal-key}
     networks:
       - communication-channel
     ports:
-      - 3000:8080
+      - "3000:8080"
   Catalogue-Service:
     build: ./catalogueService
     environment:
+      CATALOGUE_DB_URL: ${CATALOGUE_DB_URL:-jdbc:mysql://host.docker.internal:3306/catalogueDb}
+      AUTH_SERVICE_URL: http://Auth-Service:8080
       BOOKING_SERVICE_URL: http://Booking-Service:8082
       IMAGE_SERVICE_URL: http://Image-Service:8083
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      ELASTICSEARCH_URIS: http://elasticsearch:9200
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-dev-internal-key}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      ELASTICSEARCH_URIS: ${ELASTICSEARCH_URIS:-http://elasticsearch:9200}
     networks:
       - communication-channel
     ports:
-      - 3001:8081
+      - "3001:8081"
   Booking-Service:
     build: ./bookingService
     environment:
+      BOOKING_DB_URL: ${BOOKING_DB_URL:-jdbc:mysql://host.docker.internal:3306/bookingDb}
       CATALOGUE_SERVICE_URL: http://Catalogue-Service:8081
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
     networks:
       - communication-channel
     ports:
-      - 3002:8082
+      - "3002:8082"
   Image-Service:
     build: ./ImageService
     networks:
       - communication-channel
     ports:
-      - 3003:8083
+      - "3003:8083"

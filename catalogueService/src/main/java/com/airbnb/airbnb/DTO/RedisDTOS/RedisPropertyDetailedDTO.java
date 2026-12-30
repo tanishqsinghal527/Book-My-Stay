@@ -19,6 +19,10 @@ public class RedisPropertyDetailedDTO {
 
     private UUID propertyId;
 
+    private UUID hostId;
+
+    private Long dataVersion;
+
     private PropertyTypeEnums propertyType;
 
     private String propertyName;

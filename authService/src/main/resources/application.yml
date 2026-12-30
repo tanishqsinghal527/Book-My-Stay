@@ -5,7 +5,7 @@ spring:
     name: authService
 
   datasource:
-    url: jdbc:mysql://localhost:3306/userDb
+    url: ${AUTH_DB_URL:jdbc:mysql://localhost:3306/userDb}
     username: root
     password: 9250
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -15,4 +15,17 @@ spring:
       ddl-auto: update
     show-sql: true
     database-platform: org.hibernate.dialect.MySQLDialect
+
+booking:
+  service:
+    url: ${BOOKING_SERVICE_URL:http://localhost:8082}
+catalogue:
+  service:
+    url: ${CATALOGUE_SERVICE_URL:http://localhost:8081}
+image:
+  service:
+    url: ${IMAGE_SERVICE_URL:http://localhost:8083}
+internal:
+  service:
+    key: ${INTERNAL_SERVICE_KEY:local-dev-internal-key}
 

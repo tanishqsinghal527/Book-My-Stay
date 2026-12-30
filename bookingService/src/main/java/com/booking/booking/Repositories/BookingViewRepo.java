@@ -15,7 +15,9 @@ public interface BookingViewRepo extends JpaRepository<BookingViewEntity, UUID> 
 
     List<BookingViewEntity> findByUserIdAndStayStatus(UUID userId, StayStatusEnums stayStatus, Pageable pageable);
 
-    List<BookingViewEntity> findByPropertyIdAndStayStatus(UUID userId, StayStatusEnums stayStatus, Pageable pageable);
+    List<BookingViewEntity> findByPropertyIdAndStayStatus(UUID propertyId, StayStatusEnums stayStatus, Pageable pageable);
+
+    List<BookingViewEntity> findByPropertyIdAndHostIdAndStayStatus(UUID propertyId, UUID hostId, StayStatusEnums stayStatus, Pageable pageable);
 
     List<BookingViewEntity> findByHostIdAndStayStatus(UUID userId, StayStatusEnums stayStatus, Pageable pageable);
 

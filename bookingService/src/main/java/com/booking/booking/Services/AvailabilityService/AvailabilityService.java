@@ -28,6 +28,7 @@ public class AvailabilityService implements IAvailabilityService {
     private final AvailabilityRepo availabilityRepo;
     private final RoomAvailabilityRepo roomAvailabilityRepo;
     private final IBookingModifyService bookingModifyService;
+    private final RoomInventoryTxHelper roomInventoryTxHelper;
 
 
     @Scheduled(cron = "0 47 5 * * *")
@@ -166,16 +167,11 @@ public class AvailabilityService implements IAvailabilityService {
             return "Room inventory reactivated successfully.";
         }
 
-        RoomAvailabilityEntity entity = RoomAvailabilityEntity.builder()
-                .roomId(dto.getRoomId())
-                .totalNoOfRooms(dto.getNoOfRooms())
-                .activeStatus(dto.getRoomActiveStatus())
-                .build();
-        try {
-            roomAvailabilityRepo.saveAndFlush(entity);
-        } catch (DataIntegrityViolationException ex) {
+        boolean created = roomInventoryTxHelper.tryCreateMasterInventory(
+                dto.getRoomId(), dto.getNoOfRooms(), dto.getRoomActiveStatus());
+        if (!created) {
             RoomAvailabilityEntity concurrent = roomAvailabilityRepo.findByRoomIdForUpdate(dto.getRoomId())
-                    .orElseThrow(() -> ex);
+                    .orElseThrow(() -> new InvalidBookingException("Failed to create or locate inventory for room " + dto.getRoomId()));
             if (dto.getNoOfRooms() != concurrent.getTotalNoOfRooms()) {
                 applyStockChange(concurrent, dto.getNoOfRooms());
             }
@@ -183,7 +179,7 @@ public class AvailabilityService implements IAvailabilityService {
             roomAvailabilityRepo.save(concurrent);
             return "Room inventory already registered; reactivated successfully.";
         }
-        return "Room registered successfully. Availability calendar will be generated within the next 24 hours. " +
-                "After that, guests can start booking it.";
+        roomInventoryTxHelper.seedInitialCalendar(dto.getRoomId(), dto.getNoOfRooms(), 10);
+        return "Room registered successfully. Initial availability calendar generated.";
     }
 }

@@ -57,6 +57,13 @@ public class RedisService implements IRedisService {
             redisWriteRepository.deletePropertyById(propertyId);
             return;
         }
+        RedisPropertyDetailedDTO existing = redisReadRepository.findPropertyById(propertyId);
+        if (existing != null && existing.getDataVersion() != null && dto.getDataVersion() != null
+                && dto.getDataVersion() < existing.getDataVersion()) {
+            log.info("Skipping stale Redis cache write for property {} (incoming v{} < cached v{})",
+                    propertyId, dto.getDataVersion(), existing.getDataVersion());
+            return;
+        }
         redisWriteRepository.writePropertyDetailedDTO(dto);
     }
 

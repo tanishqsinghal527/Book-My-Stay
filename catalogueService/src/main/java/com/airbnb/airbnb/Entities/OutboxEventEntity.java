@@ -6,15 +6,28 @@ import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Entity
-@Table(name = "outbox_events")
+@Table(name = "outbox_events", indexes = {
+        @Index(name = "idx_outbox_status_next_attempt", columnList = "status, nextAttemptAt"),
+        @Index(name = "idx_outbox_status_locked_at", columnList = "status, lockedAt"),
+        @Index(name = "idx_outbox_published_at", columnList = "publishedAt")
+})
 @Getter
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
 @SuperBuilder
 public class OutboxEventEntity extends BaseEntity {
+
+    @Builder.Default
+    @Column(nullable = false, unique = true)
+    private UUID eventId = UUID.randomUUID();
+
+    private UUID aggregateId;
+
+    private Long aggregateVersion;
 
     @Column(nullable = false)
     private String topic;
@@ -41,4 +54,10 @@ public class OutboxEventEntity extends BaseEntity {
     @Builder.Default
     @Column(nullable = false)
     private Instant nextAttemptAt = Instant.now();
+
+    private Instant lockedAt;
+
+    private String lockedBy;
+
+    private Instant publishedAt;
 }

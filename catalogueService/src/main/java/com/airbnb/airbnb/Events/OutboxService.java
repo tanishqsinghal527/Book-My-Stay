@@ -8,16 +8,20 @@ import com.airbnb.airbnb.Repository.WriteRepositories.OutboxEventRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -25,20 +29,35 @@ import java.util.UUID;
 @Slf4j
 public class OutboxService {
 
-    private static final int MAX_RETRIES = 5;
+    private final String workerId = UUID.randomUUID().toString();
 
     private final OutboxEventRepository outboxEventRepository;
+    private final OutboxTransactionService outboxTransactionService;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
 
+    @Value("${outbox.processing.timeout.seconds:60}")
+    private long processingTimeoutSeconds;
+
+    @Value("${outbox.retention.days:7}")
+    private long retentionDays;
+
     @Transactional
     public UUID enqueue(String topic, String messageKey, String payload) {
+        return enqueue(topic, messageKey, payload, null, null);
+    }
+
+    @Transactional
+    public UUID enqueue(String topic, String messageKey, String payload, UUID aggregateId, Long aggregateVersion) {
         if (topic == null || topic.isBlank() || payload == null) {
             throw new IllegalArgumentException("Outbox topic and payload are required");
         }
         String key = (messageKey == null || messageKey.isBlank()) ? UUID.randomUUID().toString() : messageKey;
         OutboxEventEntity entity = OutboxEventEntity.builder()
+                .eventId(UUID.randomUUID())
+                .aggregateId(aggregateId)
+                .aggregateVersion(aggregateVersion)
                 .topic(topic)
                 .messageKey(key)
                 .payload(payload)
@@ -58,7 +77,7 @@ public class OutboxService {
                     ? event.getRoomId().toString()
                     : (event.getPropertyId() != null ? event.getPropertyId().toString() : UUID.randomUUID().toString());
             String payload = objectMapper.writeValueAsString(event);
-            return enqueue(topic, key, payload);
+            return enqueue(topic, key, payload, event.getRoomId(), null);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to serialize BookingServiceKafkaEvent for topic " + topic, e);
         }
@@ -77,7 +96,7 @@ public class OutboxService {
         if (propertyId == null) {
             return;
         }
-        enqueue(AddPropertyKafkaConfig.ADD_TO_REDIS_TOPIC, propertyId.toString(), propertyId.toString());
+        enqueue(AddPropertyKafkaConfig.ADD_TO_REDIS_TOPIC, propertyId.toString(), propertyId.toString(), propertyId, null);
     }
 
     @Transactional
@@ -85,73 +104,95 @@ public class OutboxService {
         if (propertyId == null) {
             return;
         }
-        enqueue(AddPropertyKafkaConfig.SYNC_ELASTICSEARCH_TOPIC, propertyId.toString(), propertyId.toString());
+        enqueue(AddPropertyKafkaConfig.SYNC_ELASTICSEARCH_TOPIC, propertyId.toString(), propertyId.toString(), propertyId, null);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markPublished(UUID eventId) {
-        outboxEventRepository.findById(eventId).ifPresent(entity -> {
-            entity.setStatus(OutboxStatusEnum.PUBLISHED);
-            entity.setLastError(null);
-            outboxEventRepository.save(entity);
-        });
+    public void enqueueFreshSearchAndCacheSync(UUID propertyId) {
+        if (propertyId == null) {
+            return;
+        }
+        OutboxEventEntity saved = outboxTransactionService.enqueueFresh(
+                AddPropertyKafkaConfig.SYNC_ELASTICSEARCH_TOPIC,
+                propertyId.toString(),
+                propertyId.toString(),
+                propertyId,
+                null);
+        dispatch(saved.getId());
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markFailed(UUID eventId, Throwable ex) {
-        outboxEventRepository.findById(eventId).ifPresent(entity -> {
-            int retries = entity.getRetryCount() + 1;
-            entity.setRetryCount(retries);
-            String errorMsg = ex != null && ex.getMessage() != null ? ex.getMessage() : String.valueOf(ex);
-            entity.setLastError(errorMsg.length() > 1000 ? errorMsg.substring(0, 1000) : errorMsg);
-            if (retries >= MAX_RETRIES) {
-                entity.setStatus(OutboxStatusEnum.FAILED);
-                log.error("Outbox event {} exhausted retries for topic {} key {}", eventId, entity.getTopic(), entity.getMessageKey(), ex);
-            } else {
-                long delaySeconds = Math.min(300L, (long) Math.pow(2, retries) * 2L);
-                entity.setNextAttemptAt(Instant.now().plusSeconds(delaySeconds));
-                log.warn("Outbox event {} failed (attempt {}/{}), retrying in {}s for topic {} key {}",
-                        eventId, retries, MAX_RETRIES, delaySeconds, entity.getTopic(), entity.getMessageKey(), ex);
-            }
-            outboxEventRepository.save(entity);
-        });
+    public void enqueueFreshRedisInvalidation(UUID propertyId, boolean refreshFeed) {
+        if (propertyId == null) {
+            return;
+        }
+        String payload = propertyId + ":" + refreshFeed;
+        OutboxEventEntity saved = outboxTransactionService.enqueueFresh(
+                AddPropertyKafkaConfig.INVALIDATE_REDIS_TOPIC,
+                propertyId.toString(),
+                payload,
+                propertyId,
+                null);
+        dispatch(saved.getId());
     }
 
     public void dispatch(UUID eventId) {
-        OutboxEventEntity entity = outboxEventRepository.findById(eventId).orElse(null);
-        if (entity == null || entity.getStatus() != OutboxStatusEnum.PENDING) {
+        Instant now = Instant.now();
+        Instant staleBefore = now.minusSeconds(processingTimeoutSeconds);
+        Optional<OutboxEventEntity> claimedOpt = outboxTransactionService.claimForProcessing(eventId, workerId, now, staleBefore);
+        if (claimedOpt.isEmpty()) {
             return;
         }
+        OutboxEventEntity entity = claimedOpt.get();
         try {
-            kafkaTemplate.send(entity.getTopic(), entity.getMessageKey(), entity.getPayload())
+            ProducerRecord<String, String> record = new ProducerRecord<>(entity.getTopic(), entity.getMessageKey(), entity.getPayload());
+            record.headers().add("x-event-id", entity.getEventId().toString().getBytes(StandardCharsets.UTF_8));
+            if (entity.getAggregateVersion() != null) {
+                record.headers().add("x-aggregate-version",
+                        entity.getAggregateVersion().toString().getBytes(StandardCharsets.UTF_8));
+            }
+            kafkaTemplate.send(record)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
-                            markFailed(eventId, ex);
+                            outboxTransactionService.markFailed(eventId, ex);
                         } else {
                             if (result != null && result.getRecordMetadata() != null) {
-                                log.info("Kafka message published: topic={} key={} partition={} offset={}",
+                                log.info("Kafka message published: eventId={} topic={} key={} partition={} offset={}",
+                                        entity.getEventId(),
                                         result.getRecordMetadata().topic(),
                                         entity.getMessageKey(),
                                         result.getRecordMetadata().partition(),
                                         result.getRecordMetadata().offset());
                             }
-                            markPublished(eventId);
+                            outboxTransactionService.markPublished(eventId);
                         }
                     });
         } catch (Exception ex) {
-            markFailed(eventId, ex);
+            outboxTransactionService.markFailed(eventId, ex);
         }
     }
 
     @Scheduled(fixedDelay = 10000)
     public void pollAndDispatchPending() {
-        List<OutboxEventEntity> pending = outboxEventRepository
-                .findByStatusAndNextAttemptAtLessThanEqualOrderByNextAttemptAtAsc(
-                        OutboxStatusEnum.PENDING,
-                        Instant.now(),
-                        PageRequest.of(0, 50));
-        for (OutboxEventEntity entity : pending) {
+        Instant now = Instant.now();
+        Instant staleBefore = now.minusSeconds(processingTimeoutSeconds);
+        List<OutboxEventEntity> claimable = outboxEventRepository.findClaimableEvents(
+                now, staleBefore, PageRequest.of(0, 50));
+        for (OutboxEventEntity entity : claimable) {
             dispatch(entity.getId());
         }
+    }
+
+    @Scheduled(cron = "0 30 2 * * *")
+    public void cleanupPublishedEvents() {
+        Instant cutoff = Instant.now().minus(Duration.ofDays(retentionDays));
+        int deleted = outboxTransactionService.purgePublishedBefore(cutoff);
+        log.info("Purged {} published outbox events older than {} days", deleted, retentionDays);
+    }
+
+    public boolean retryFailedEvent(UUID eventId) {
+        boolean reset = outboxTransactionService.retryFailedEvent(eventId);
+        if (reset) {
+            dispatch(eventId);
+        }
+        return reset;
     }
 }

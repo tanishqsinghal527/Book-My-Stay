@@ -53,6 +53,9 @@ public class AddPropertyKafkaConfig {
     public static final String SYNC_ELASTICSEARCH_TOPIC = "sync-elasticsearch-topic";
     public static final String SYNC_ELASTICSEARCH_GROUP_ID = "sync-elasticsearch-group";
 
+    public static final String INVALIDATE_REDIS_TOPIC = "invalidate-redis-topic";
+    public static final String INVALIDATE_REDIS_GROUP_ID = "invalidate-redis-group";
+
     @Bean
     public RedisConnectionFactory connectionFactory() {
         return new LettuceConnectionFactory(redisHost, redisPort);
@@ -172,5 +175,15 @@ public class AddPropertyKafkaConfig {
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, String> syncElasticsearchKafkaListenerContainerFactory(CommonErrorHandler kafkaErrorHandler) {
         return buildContainerFactory(SYNC_ELASTICSEARCH_GROUP_ID, kafkaErrorHandler);
+    }
+
+    @Bean
+    public ConsumerFactory<String, String> invalidateRedisConsumerFactory() {
+        return buildConsumerFactory(INVALIDATE_REDIS_GROUP_ID);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, String> invalidateRedisKafkaListenerContainerFactory(CommonErrorHandler kafkaErrorHandler) {
+        return buildContainerFactory(INVALIDATE_REDIS_GROUP_ID, kafkaErrorHandler);
     }
 }
