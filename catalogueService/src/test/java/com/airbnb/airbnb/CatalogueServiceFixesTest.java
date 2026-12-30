@@ -735,10 +735,103 @@ class CatalogueServiceFixesTest {
         when(stepRepo.findByRegistrationId(regId)).thenReturn(List.of(
                 RegistrationStepStatusEntity.builder().registrationId(regId)
                         .registrationType(RegistrationTypeEnums.PROPERTY)
-                        .registrationStep(RegistrationStepEnums.ADD_NEW_PROPERTY)
+                        .registrationStep(RegistrationStepEnums.TYPE)
                         .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED).build()));
         assertEquals(RegistrationStatusEnums.NOT_COMPLETED, regService.getRegistrationStatusEnums(regId));
         assertThrows(ConflictException.class, () -> regService.getNextRegistrationStep(regId));
+    }
+
+    @Test
+    void fullyCompletedPropertyAndRoomRegistrationsUsingPersistedStepsOnlyReturnCompleted() {
+        RegistrationStepStatusRepository stepRepo = mock(RegistrationStepStatusRepository.class);
+        RegistrationStepStatusService regService = new RegistrationStepStatusService(stepRepo);
+
+        UUID propRegId = UUID.randomUUID();
+        List<RegistrationStepStatusEntity> propSteps = List.of(
+                RegistrationStepEnums.TYPE,
+                RegistrationStepEnums.BASIC_DETAILS,
+                RegistrationStepEnums.ADDRESS,
+                RegistrationStepEnums.AMENITIES,
+                RegistrationStepEnums.IMAGES
+        ).stream().<RegistrationStepStatusEntity>map(step -> RegistrationStepStatusEntity.builder()
+                .registrationId(propRegId)
+                .registrationType(RegistrationTypeEnums.PROPERTY)
+                .registrationStep(step)
+                .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED)
+                .build()).toList();
+        when(stepRepo.findByRegistrationId(propRegId)).thenReturn(propSteps);
+
+        assertEquals(RegistrationStatusEnums.COMPLETED, regService.getRegistrationStatusEnums(propRegId));
+        assertEquals(RegistrationStepEnums.ALL_STEPS_COMPLETED, regService.getNextRegistrationStep(propRegId));
+
+        UUID roomRegId = UUID.randomUUID();
+        List<RegistrationStepStatusEntity> roomSteps = List.of(
+                RegistrationStepEnums.TYPE,
+                RegistrationStepEnums.BASIC_DETAILS,
+                RegistrationStepEnums.ACCOMMODATION_DETAILS,
+                RegistrationStepEnums.AMENITIES,
+                RegistrationStepEnums.IMAGES,
+                RegistrationStepEnums.PRICE
+        ).stream().<RegistrationStepStatusEntity>map(step -> RegistrationStepStatusEntity.builder()
+                .registrationId(roomRegId)
+                .registrationType(RegistrationTypeEnums.ROOM)
+                .registrationStep(step)
+                .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED)
+                .build()).toList();
+        when(stepRepo.findByRegistrationId(roomRegId)).thenReturn(roomSteps);
+
+        assertEquals(RegistrationStatusEnums.COMPLETED, regService.getRegistrationStatusEnums(roomRegId));
+        assertEquals(RegistrationStepEnums.ALL_STEPS_COMPLETED, regService.getNextRegistrationStep(roomRegId));
+
+        // Batch lookup agrees for both completed registrations
+        List<RegistrationStepStatusEntity> combined = new ArrayList<>();
+        combined.addAll(propSteps);
+        combined.addAll(roomSteps);
+        when(stepRepo.findByRegistrationIdIn(List.of(propRegId, roomRegId))).thenReturn(combined);
+        Map<UUID, RegistrationStatusEnums> batch = regService.getRegistrationStatusesByIds(List.of(propRegId, roomRegId));
+        assertEquals(RegistrationStatusEnums.COMPLETED, batch.get(propRegId));
+        assertEquals(RegistrationStatusEnums.COMPLETED, batch.get(roomRegId));
+    }
+
+    @Test
+    void roomRegistrationMissingPriceAndCancelledPropertyRegistrationAreNotCompleted() {
+        RegistrationStepStatusRepository stepRepo = mock(RegistrationStepStatusRepository.class);
+        RegistrationStepStatusService regService = new RegistrationStepStatusService(stepRepo);
+
+        UUID incompleteRoomId = UUID.randomUUID();
+        List<RegistrationStepStatusEntity> missingPrice = List.of(
+                RegistrationStepEnums.TYPE,
+                RegistrationStepEnums.BASIC_DETAILS,
+                RegistrationStepEnums.ACCOMMODATION_DETAILS,
+                RegistrationStepEnums.AMENITIES,
+                RegistrationStepEnums.IMAGES
+        ).stream().<RegistrationStepStatusEntity>map(step -> RegistrationStepStatusEntity.builder()
+                .registrationId(incompleteRoomId)
+                .registrationType(RegistrationTypeEnums.ROOM)
+                .registrationStep(step)
+                .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED)
+                .build()).toList();
+        when(stepRepo.findByRegistrationId(incompleteRoomId)).thenReturn(missingPrice);
+        assertEquals(RegistrationStatusEnums.NOT_COMPLETED, regService.getRegistrationStatusEnums(incompleteRoomId));
+        assertThrows(ConflictException.class, () -> regService.getNextRegistrationStep(incompleteRoomId));
+
+        UUID cancelledPropId = UUID.randomUUID();
+        List<RegistrationStepStatusEntity> cancelledSteps = List.of(
+                RegistrationStepStatusEntity.builder()
+                        .registrationId(cancelledPropId)
+                        .registrationType(RegistrationTypeEnums.PROPERTY)
+                        .registrationStep(RegistrationStepEnums.TYPE)
+                        .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED)
+                        .build(),
+                RegistrationStepStatusEntity.builder()
+                        .registrationId(cancelledPropId)
+                        .registrationType(RegistrationTypeEnums.PROPERTY)
+                        .registrationStep(RegistrationStepEnums.BASIC_DETAILS)
+                        .registrationStepStatusEnum(RegistrationStepStatusEnums.CANCELLED)
+                        .build());
+        when(stepRepo.findByRegistrationId(cancelledPropId)).thenReturn(cancelledSteps);
+        assertEquals(RegistrationStatusEnums.CANCELLED, regService.getRegistrationStatusEnums(cancelledPropId));
+        assertThrows(ConflictException.class, () -> regService.getNextRegistrationStep(cancelledPropId));
     }
 
     @Test

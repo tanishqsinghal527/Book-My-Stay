@@ -20,7 +20,6 @@ import java.util.UUID;
 public class RegistrationStepStatusService implements IRegistrationStepStatusService {
 
     private static final Map<RegistrationStepEnums, Integer> PROPERTY_STEP_ORDER = Map.of(
-            RegistrationStepEnums.ADD_NEW_PROPERTY, 0,
             RegistrationStepEnums.TYPE, 1,
             RegistrationStepEnums.BASIC_DETAILS, 2,
             RegistrationStepEnums.ADDRESS, 3,
@@ -29,7 +28,6 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
     );
 
     private static final Map<RegistrationStepEnums, Integer> ROOM_STEP_ORDER = Map.of(
-            RegistrationStepEnums.ADD_NEW_ROOM, 0,
             RegistrationStepEnums.TYPE, 1,
             RegistrationStepEnums.BASIC_DETAILS, 2,
             RegistrationStepEnums.ACCOMMODATION_DETAILS, 3,
