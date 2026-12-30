@@ -17,6 +17,9 @@ import java.util.List;
 public class UserMapper implements IUserMapper {
 
     private UserAddressResDTO toUserAddressResDTO(RedisAddressDTO dto){
+        if(dto==null){
+            return null;
+        }
         return UserAddressResDTO.builder()
                 .address(dto.getAddress())
                 .landmark(dto.getLandmark())
@@ -37,8 +40,6 @@ public class UserMapper implements IUserMapper {
                 .noOfBathrooms(dto.getNoOfBathrooms())
                 .noOfBedrooms(dto.getNoOfBedrooms())
                 .pricePerNight(dto.getPricePerNight())
-                .pricePerHour(dto.getPricePerHour())
-                .isHourlyStayAvailable(dto.isHourlyStayAvailable())
                 .roomThumbnailImageURL(dto.getRoomThumbnailImage())
                 .roomVerificationStatus(dto.getRoomVerificationStatus())
                 .activeStatusEnums(dto.getActiveStatusEnums())
@@ -61,8 +62,6 @@ public class UserMapper implements IUserMapper {
                 .noOfBedrooms(dto.getNoOfBedrooms())
                 .roomDescription(dto.getRoomDescription())
                 .pricePerNight(dto.getPricePerNight())
-                .pricePerHour(dto.getPricePerHour())
-                .isHourlyStayAvailable(dto.isHourlyStayAvailable())
                 .roomImagesURL(dto.getRoomImagesURL())
                 .roomVerificationStatus(dto.getRoomVerificationStatus())
                 .roomAmenities(roomAmenities)
@@ -73,13 +72,8 @@ public class UserMapper implements IUserMapper {
     @Override
     public UserPropertyDTO toUserPropertyDTO(RedisPropertyDetailedDTO dto){
         double pricePerNight=Double.MAX_VALUE;
-        double pricePerHour=Double.MAX_VALUE;
         for(RedisDetailedRoomDTO room:dto.getRooms()){
-            pricePerHour=Math.min(pricePerHour,room.getPricePerHour());
             pricePerNight=Math.min(pricePerNight,room.getPricePerNight());
-        }
-        if(pricePerHour==Double.MAX_VALUE){
-            pricePerHour=0.0;
         }
         if(pricePerNight==Double.MAX_VALUE){
             pricePerNight=0.0;
@@ -100,7 +94,6 @@ public class UserMapper implements IUserMapper {
                 .state(state)
                 .city(city)
                 .pricePerNight(pricePerNight)
-                .pricePerHour(pricePerHour)
                 .propertyStatus(dto.getPropertyStatus())
                 .build();
     }
@@ -148,8 +141,6 @@ public class UserMapper implements IUserMapper {
                 .noOfBathrooms(room.getNoOfBathrooms())
                 .noOfBedrooms(room.getNoOfBedrooms())
                 .pricePerNight(room.getPricePerNight())
-                .pricePerHour(room.getPricePerHour())
-                .isHourlyStayAvailable(room.isHourlyStayAvailable())
                 .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                 .roomVerificationStatus(room.getRoomVerificationStatus())
                 .activeStatusEnums(room.getActiveStatusEnums())
@@ -157,6 +148,9 @@ public class UserMapper implements IUserMapper {
     }
 
     private UserAddressResDTO toUserAddressResDTO(AddressEntity address){
+        if(address==null){
+            return null;
+        }
         return UserAddressResDTO.builder()
                 .address(address.getAddress())
                 .landmark(address.getLandmark())
@@ -171,15 +165,10 @@ public class UserMapper implements IUserMapper {
     @Override
     public UserPropertyDTO toUserPropertyDTO(PropertyEntity property){
         double pricePerNight=Double.MAX_VALUE;
-        double pricePerHour=Double.MAX_VALUE;
         for(RoomEntity room:property.getRooms()){
             if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
-                pricePerHour = Math.min(pricePerHour, room.getPricePerHour());
                 pricePerNight = Math.min(pricePerNight, room.getPricePerNight());
             }
-        }
-        if(pricePerHour==Double.MAX_VALUE){
-            pricePerHour=0.0;
         }
         if(pricePerNight==Double.MAX_VALUE){
             pricePerNight=0.0;
@@ -200,7 +189,6 @@ public class UserMapper implements IUserMapper {
                 .state(state)
                 .city(city)
                 .pricePerNight(pricePerNight)
-                .pricePerHour(pricePerHour)
                 .propertyStatus(property.getPropertyStatus())
                 .build();
     }
@@ -260,11 +248,10 @@ public class UserMapper implements IUserMapper {
                 .noOfBedrooms(room.getNoOfBedrooms())
                 .roomDescription(room.getRoomDescription())
                 .pricePerNight(room.getPricePerNight())
-                .pricePerHour(room.getPricePerHour())
-                .isHourlyStayAvailable(room.isHourlyStayAvailable())
                 .roomImagesURL(imagesUrl)
                 .roomVerificationStatus(room.getRoomVerificationStatus())
                 .roomAmenities(roomAmenities)
+                .activeStatusEnums(room.getActiveStatusEnums())
                 .build();
     }
 }

@@ -38,7 +38,7 @@ public class RedisWriteRepository implements IRedisWriteRepository {
     @Override
     public boolean deletePropertyById(UUID propertyId){
 
-        return redisTemplate.delete(redisPropertyKey+propertyId);
+        return Boolean.TRUE.equals(redisTemplate.delete(redisPropertyKey+propertyId));
     }
 
 

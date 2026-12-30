@@ -34,10 +34,6 @@ public class InterserviceRoomDTO {
 
     private double pricePerNight;
 
-    private boolean isHourlyStayAvailable;
-
-    private double pricePerHour;
-
     private String roomThumbnailImageURL;
 
     private List<String> roomImagesURL;

@@ -164,6 +164,7 @@ public class PropertyController {
         return propertyReadService.searchProperty(dto);
     }
 
+    // TODO: URL MISMATCH - bookingService calls GET /api/catalogue/properties/{propertyId}/interservice instead of /api/v1/catalogue/internal/properties/{propertyId}
     @GetMapping("/internal/properties/{propertyId}")
     public InterservicePropertyDTO getPropertyByIdForInterserviceCommunication(@PathVariable UUID propertyId){
         return propertyReadService.getPropertyByIdForInterserviceCommunication(propertyId);

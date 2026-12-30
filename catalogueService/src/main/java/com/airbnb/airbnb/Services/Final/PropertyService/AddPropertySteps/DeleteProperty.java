@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
@@ -47,10 +48,12 @@ public class DeleteProperty implements IStep{
         if(registrationStepStatusService.getRegistrationStatusEnums(propertyId)!= RegistrationStatusEnums.COMPLETED){
             throw new InvalidException("Registration not completed so you can only cancel registration, not delete the property");
         }
-        List<RoomEntity> rooms=property.getRooms();
-        List<PropertyImageEntity> propertyImages=property.getPropertyImagesURL();
+        List<RoomEntity> rooms=new ArrayList<>(property.getRooms());
+        List<PropertyImageEntity> propertyImages=new ArrayList<>(property.getPropertyImagesURL());
+        String thumbnailImagePublicId=property.getThumbnailImagePublicId();
+        String licenceImagePublicId=property.getLicenceImagePublicId();
         propertyRepository.delete(property);
-        deleteImageFromCloudinary(propertyImages,property.getThumbnailImagePublicId(),property.getLicenceImagePublicId());
+        deleteImageFromCloudinary(propertyImages,thumbnailImagePublicId,licenceImagePublicId);
         removeFromRedis(propertyId);
         removeFromElasticSearch(propertyId);
         deleteRoomFromAvailabilityProduceEvent(propertyId,rooms);
@@ -59,10 +62,16 @@ public class DeleteProperty implements IStep{
 
     private void deleteImageFromCloudinary(List<PropertyImageEntity> propertyImages,String thumbnailImagePublicId,String licenceImagePublicId){
         for(PropertyImageEntity propertyImage:propertyImages){
-            kafkaProducer.deleteImagesPublisher(propertyImage.getPublicId());
+            if(propertyImage.getPublicId()!=null && !propertyImage.getPublicId().isBlank()){
+                kafkaProducer.deleteImagesPublisher(propertyImage.getPublicId());
+            }
         }
-        kafkaProducer.deleteImagesPublisher(thumbnailImagePublicId);
-        kafkaProducer.deleteImagesPublisher(licenceImagePublicId);
+        if(thumbnailImagePublicId!=null && !thumbnailImagePublicId.isBlank()){
+            kafkaProducer.deleteImagesPublisher(thumbnailImagePublicId);
+        }
+        if(licenceImagePublicId!=null && !licenceImagePublicId.isBlank()){
+            kafkaProducer.deleteImagesPublisher(licenceImagePublicId);
+        }
     }
 
     private void deleteRoomFromAvailabilityProduceEvent(UUID propertyId,List<RoomEntity> rooms){

@@ -58,7 +58,6 @@ public class HostMapper implements IHostMapper {
                 .roomDescription(room.getRoomDescription())
                 .roomVerificationStatus(room.getRoomVerificationStatus())
                 .pricePerNight(room.getPricePerNight())
-                .pricePerHour(room.getPricePerHour())
                 .roomRegistrationStatus(roomRegistrationStatus)
                 .activeStatusEnums(room.getActiveStatusEnums())
                 .build();
@@ -114,9 +113,15 @@ public class HostMapper implements IHostMapper {
             .build();
     }
     private HostAmenityResDTO toHostRoomAmenityResDTO(RoomAmenitiesEntity amenity){
+        UUID amenityId=null;
+        String amenityName=null;
+        if(amenity.getAmenity()!=null){
+            amenityId=amenity.getAmenity().getId();
+            amenityName=amenity.getAmenity().getAmenityName();
+        }
         return HostAmenityResDTO.builder()
-                .amenityId(amenity.getAmenity().getId())
-                .amenityName(amenity.getAmenity().getAmenityName())
+                .amenityId(amenityId)
+                .amenityName(amenityName)
                 .build();
 
     }
@@ -141,8 +146,6 @@ public class HostMapper implements IHostMapper {
                 .roomDescription(room.getRoomDescription())
                 .noOfRooms(room.getNoOfRooms())
                 .pricePerNight(room.getPricePerNight())
-                .isHourlyStayAvailable(room.isHourlyStayAvailable())
-                .pricePerHour(room.getPricePerHour())
                 .roomThumbnailImage(room.getRoomThumbnailImageURL())
                 .roomImagesURL(imagesUrl)
                 .roomVerificationStatus(room.getRoomVerificationStatus())

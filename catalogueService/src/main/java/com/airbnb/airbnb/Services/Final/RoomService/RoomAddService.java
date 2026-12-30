@@ -148,7 +148,7 @@ public class RoomAddService implements IRoomAddService {
         //planning for next step
         IRoomSteps step3=roomStepObj.get(RoomStepsEnums.PLAN_NEXT_ROOM_STEP);
         step3.execute(context);
-        return "";
+        return "Room accommodation details added";
     }
 
     @Transactional
@@ -178,7 +178,7 @@ public class RoomAddService implements IRoomAddService {
         //planning for next step
         IRoomSteps step3=roomStepObj.get(RoomStepsEnums.PLAN_NEXT_ROOM_STEP);
         step3.execute(context);
-        return "";
+        return "Room amenities added";
     }
 
     @Transactional
@@ -210,7 +210,7 @@ public class RoomAddService implements IRoomAddService {
         //planning for next step
         IRoomSteps step3=roomStepObj.get(RoomStepsEnums.PLAN_NEXT_ROOM_STEP);
         step3.execute(context);
-        return "";
+        return "Room images added";
     }
 
     @Transactional
@@ -234,9 +234,6 @@ public class RoomAddService implements IRoomAddService {
         log.info("status marked successfully");
         // doing step
         context.put("pricePerNight",dto.getPricePerNight());
-        log.info("{}",dto.getHourlyStayAvailable());
-        context.put("isHourlyStayAvailable",dto.getHourlyStayAvailable());
-        context.put("pricePerHour",dto.getPricePerHour());
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_PRICES);
         step2.execute(context);
         log.info("saved successfully");

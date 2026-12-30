@@ -32,8 +32,6 @@ public class UserPropertyDTO {
 
     private double pricePerNight;
 
-    private double pricePerHour;
-
     private ActiveStatusEnums propertyStatus;
 }
 

@@ -6,7 +6,6 @@ import com.airbnb.airbnb.Enums.VerificationStatusEnums;
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
-import org.hibernate.query.sql.internal.ParameterRecognizerImpl;
 
 import java.util.List;
 
@@ -38,10 +37,6 @@ public class RoomEntity extends BaseEntity{
     private int noOfRooms; //Stock
 
     private double pricePerNight;
-
-    private boolean isHourlyStayAvailable;
-
-    private double pricePerHour;
 
     private String roomThumbnailImageURL;
 

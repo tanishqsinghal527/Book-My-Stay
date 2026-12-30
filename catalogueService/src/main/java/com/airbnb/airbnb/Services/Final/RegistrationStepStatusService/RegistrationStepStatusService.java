@@ -26,13 +26,13 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
         if(count==0){
             throw new NotFoundException("No registration step found with registration id : "+registrationId);
         }
-        RegistrationStepStatusEntity registrationStepStatus=registrationStepStatusRepository.findByRegistrationIdAndRegistrationStepStatusEnum(registrationId,RegistrationStepStatusEnums.IN_PROGRESS);
-        if(registrationStepStatus!=null){
-            return registrationStepStatus.getRegistrationStep();
+        List<RegistrationStepStatusEntity> inProgressSteps=registrationStepStatusRepository.findByRegistrationIdAndRegistrationStepStatusEnum(registrationId,RegistrationStepStatusEnums.IN_PROGRESS);
+        if(inProgressSteps!=null && !inProgressSteps.isEmpty()){
+            return inProgressSteps.get(0).getRegistrationStep();
         }
-        registrationStepStatus=registrationStepStatusRepository.findByRegistrationIdAndRegistrationStepStatusEnum(registrationId,RegistrationStepStatusEnums.NOT_STARTED);
-        if(registrationStepStatus!=null){
-            return registrationStepStatus.getRegistrationStep();
+        List<RegistrationStepStatusEntity> notStartedSteps=registrationStepStatusRepository.findByRegistrationIdAndRegistrationStepStatusEnum(registrationId,RegistrationStepStatusEnums.NOT_STARTED);
+        if(notStartedSteps!=null && !notStartedSteps.isEmpty()){
+            return notStartedSteps.get(0).getRegistrationStep();
         }
         return RegistrationStepEnums.ALL_STEPS_COMPLETED;
     }

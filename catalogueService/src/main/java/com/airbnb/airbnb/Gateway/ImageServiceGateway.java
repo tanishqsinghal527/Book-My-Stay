@@ -4,21 +4,21 @@ import com.airbnb.airbnb.DTO.InterserviceCommunicationDTOS.ValidateImageReqDTO;
 import com.airbnb.airbnb.DTO.InterserviceCommunicationDTOS.ValidateImageResDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import org.springframework.stereotype.Service;
 import retrofit2.Call;
+import retrofit2.Response;
 import retrofit2.Retrofit;
 import retrofit2.converter.jackson.JacksonConverterFactory;
 
 @Service
+@Slf4j
 public class ImageServiceGateway implements IImageServiceGateway {
 
-    @Override
-    public ValidateImageResDTO validateImageAndPublicId(String imageURL, String publicId) {
-        ValidateImageReqDTO dto = ValidateImageReqDTO.builder()
-                .imageUrl(imageURL)
-                .publicId(publicId)
-                .build();
+    private final IImageGateway imageGateway;
+
+    public ImageServiceGateway() {
         OkHttpClient.Builder httpClient = new OkHttpClient.Builder();
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
@@ -27,12 +27,24 @@ public class ImageServiceGateway implements IImageServiceGateway {
                 .addConverterFactory(JacksonConverterFactory.create(mapper))
                 .client(httpClient.build())
                 .build();
-        IImageGateway imageGateway = retrofit.create(IImageGateway.class);
+        this.imageGateway = retrofit.create(IImageGateway.class);
+    }
+
+    @Override
+    public ValidateImageResDTO validateImageAndPublicId(String imageURL, String publicId) {
+        ValidateImageReqDTO dto = ValidateImageReqDTO.builder()
+                .imageUrl(imageURL)
+                .publicId(publicId)
+                .build();
         Call<ValidateImageResDTO> res = imageGateway.validateImageAndPublicId(dto);
         try {
-            return res.execute().body();
+            Response<ValidateImageResDTO> response = res.execute();
+            if (response.isSuccessful()) {
+                return response.body();
+            }
+            log.error("ImageService validation failed with status {}", response.code());
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Error calling ImageService", e);
         }
         return null;
     }

@@ -35,10 +35,6 @@ public class HostRoomDetailedDashboardResDTO {
 
     private double pricePerNight;
 
-    private boolean isHourlyStayAvailable;
-
-    private double pricePerHour;
-
     private String roomThumbnailImage;
 
     private List<String> roomImagesURL;

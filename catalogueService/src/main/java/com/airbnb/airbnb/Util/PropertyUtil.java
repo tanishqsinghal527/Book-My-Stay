@@ -14,7 +14,7 @@ import java.util.List;
 public class PropertyUtil {
 
     public void checkLicenceExpiryDate(LocalDate expiryDate){
-        if(expiryDate.isBefore(LocalDate.now())){
+        if(expiryDate==null || expiryDate.isBefore(LocalDate.now())){
             throw new InvalidException("Invalid Expiry Date of Licence");
         }
     }
@@ -25,7 +25,7 @@ public class PropertyUtil {
         }
         for(AmenityEntity amenity:amenities){
             if(amenity.getAmenityType()!=type){
-                throw new MisMatchException("you select room amenity ");
+                throw new MisMatchException("Amenity type mismatch: expected " + type);
             }
         }
     }

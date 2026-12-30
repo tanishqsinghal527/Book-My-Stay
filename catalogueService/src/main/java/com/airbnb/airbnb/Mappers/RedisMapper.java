@@ -69,8 +69,6 @@ public class RedisMapper implements IRedisMapper {
                 .roomDescription(room.getRoomDescription())
                 .noOfRooms(room.getNoOfRooms())
                 .pricePerNight(room.getPricePerNight())
-                .hourlyStayAvailable(room.isHourlyStayAvailable())
-                .pricePerHour(room.getPricePerHour())
                 .roomThumbnailImage(room.getRoomThumbnailImageURL())
                 .roomImagesURL(imagesUrl)
                 .roomVerificationStatus(room.getRoomVerificationStatus())

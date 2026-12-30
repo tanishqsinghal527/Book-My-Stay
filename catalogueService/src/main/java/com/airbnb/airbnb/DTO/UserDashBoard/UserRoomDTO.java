@@ -27,10 +27,6 @@ public class UserRoomDTO {
 
     private double pricePerNight;
 
-    private boolean isHourlyStayAvailable;
-
-    private double pricePerHour;
-
     private String roomThumbnailImageURL;
 
     private VerificationStatusEnums roomVerificationStatus;

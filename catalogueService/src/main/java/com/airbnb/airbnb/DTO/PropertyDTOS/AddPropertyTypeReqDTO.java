@@ -10,6 +10,8 @@ import lombok.*;
 @Getter
 @Setter
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class AddPropertyTypeReqDTO {
 
     @NotNull(message = "PropertyType is required")

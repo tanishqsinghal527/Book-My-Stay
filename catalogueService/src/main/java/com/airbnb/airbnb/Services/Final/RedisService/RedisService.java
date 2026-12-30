@@ -59,7 +59,7 @@ public class RedisService implements IRedisService {
             cron = "0 1 0 * * *",
             zone = "Asia/Kolkata"
     )
-    private void generateFeed(){
+    public void generateFeed(){
         List<PropertyEntity> properties=propertyRepository.findTopRatedVerifiedActiveProperties();
         List<RedisFeedDTO> feedDTO=new ArrayList<>();
         for(PropertyEntity property : properties){

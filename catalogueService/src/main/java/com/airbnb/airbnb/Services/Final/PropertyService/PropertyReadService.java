@@ -165,8 +165,11 @@ public class PropertyReadService implements IPropertyReadService {
     public InterservicePropertyDTO getPropertyByIdForInterserviceCommunication(UUID propertyId){
         PropertyEntity property=propertyRepository.findById(propertyId)
                 .orElse(null);
+        if(property==null){
+            return null;
+        }
         RegistrationStatusEnums propertyRegistrationStatus=registrationStepStatusService.getRegistrationStatusEnums(propertyId);
-        if(property==null || propertyRegistrationStatus!=RegistrationStatusEnums.COMPLETED){
+        if(propertyRegistrationStatus!=RegistrationStatusEnums.COMPLETED){
             return null;
         }
         HashMap<UUID,RegistrationStatusEnums> map=new HashMap<>();

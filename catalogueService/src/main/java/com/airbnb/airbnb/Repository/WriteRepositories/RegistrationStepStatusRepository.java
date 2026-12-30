@@ -17,7 +17,7 @@ public interface RegistrationStepStatusRepository extends JpaRepository<Registra
 
     Optional<RegistrationStepStatusEntity> findByRegistrationTypeAndRegistrationIdAndRegistrationStepAndClassifierId(RegistrationTypeEnums registrationType, UUID registrationId, RegistrationStepEnums registrationStep,UUID classifierId);
 
-    RegistrationStepStatusEntity findByRegistrationIdAndRegistrationStepStatusEnum(UUID registrationId, RegistrationStepStatusEnums registrationStepStatusEnum);
+    List<RegistrationStepStatusEntity> findByRegistrationIdAndRegistrationStepStatusEnum(UUID registrationId, RegistrationStepStatusEnums registrationStepStatusEnum);
 
     List<RegistrationStepStatusEntity> findByRegistrationIdAndRegistrationType(UUID registrationId,RegistrationTypeEnums registrationType);
 

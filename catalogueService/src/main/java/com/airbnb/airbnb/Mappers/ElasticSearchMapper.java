@@ -17,26 +17,38 @@ public class ElasticSearchMapper implements IElasticSearchMapper{
         List<String> roomAmenities=new ArrayList<>();
         double startingPricePerNight=0.0;
         List<String> roomDescriptions=new ArrayList<>();
-        for(PropertyAmenitiesEntity amenities:property.getPropertyAmenities()){
-            propertyAmenities.add(amenities.getAmenity().getAmenityName());
-        }
-        for(RoomEntity room:property.getRooms()){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
-                if (startingPricePerNight == 0.0 || startingPricePerNight > room.getPricePerNight()) {
-                    startingPricePerNight = room.getPricePerNight();
-                }
-                roomDescriptions.add(room.getRoomDescription());
-                for (RoomAmenitiesEntity amenities : room.getRoomAmenities()) {
-                    roomAmenities.add(amenities.getAmenity().getAmenityName());
+        if(property.getPropertyAmenities()!=null){
+            for(PropertyAmenitiesEntity amenities:property.getPropertyAmenities()){
+                if(amenities.getAmenity()!=null){
+                    propertyAmenities.add(amenities.getAmenity().getAmenityName());
                 }
             }
         }
+        if(property.getRooms()!=null){
+            for(RoomEntity room:property.getRooms()){
+                if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
+                    if (startingPricePerNight == 0.0 || startingPricePerNight > room.getPricePerNight()) {
+                        startingPricePerNight = room.getPricePerNight();
+                    }
+                    roomDescriptions.add(room.getRoomDescription());
+                    if(room.getRoomAmenities()!=null){
+                        for (RoomAmenitiesEntity amenities : room.getRoomAmenities()) {
+                            if(amenities.getAmenity()!=null){
+                                roomAmenities.add(amenities.getAmenity().getAmenityName());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        String state=property.getAddress()!=null ? property.getAddress().getState() : null;
+        String city=property.getAddress()!=null ? property.getAddress().getCity() : null;
         return ElasticSearchDocument.builder()
                 .propertyId(property.getId())
                 .propertyType(property.getPropertyType())
                 .propertyName(property.getPropertyName())
-                .state(property.getAddress().getState())
-                .city(property.getAddress().getCity())
+                .state(state)
+                .city(city)
                 .propertyDescription(property.getPropertyDescription())
                 .startingPricePerNight(startingPricePerNight)
                 .roomDescriptions(roomDescriptions)

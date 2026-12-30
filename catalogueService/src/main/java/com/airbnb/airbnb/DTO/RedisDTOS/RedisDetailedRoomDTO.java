@@ -38,10 +38,6 @@ public class RedisDetailedRoomDTO {
 
     private double pricePerNight;
 
-    private boolean hourlyStayAvailable;
-
-    private double pricePerHour;
-
     private String roomThumbnailImage;
 
     private List<String> roomImagesURL;

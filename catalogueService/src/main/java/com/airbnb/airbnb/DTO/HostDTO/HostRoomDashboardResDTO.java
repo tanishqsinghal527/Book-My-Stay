@@ -24,8 +24,6 @@ public class HostRoomDashboardResDTO {
 
     private double pricePerNight;
 
-    private double pricePerHour;
-
     private RegistrationStepStatusEnums registrationStepStatusEnums;
 
     private ActiveStatusEnums activeStatusEnums;

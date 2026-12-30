@@ -55,6 +55,9 @@ public class InterserviceMapper implements IInterserviceRoomMapper {
     }
 
     private InterserviceAddressDTO toInterserviceAddressDTO(AddressEntity address){
+        if(address==null){
+            return null;
+        }
         return InterserviceAddressDTO.builder()
                 .address(address.getAddress())
                 .landmark(address.getLandmark())
@@ -69,8 +72,11 @@ public class InterserviceMapper implements IInterserviceRoomMapper {
     private List<InterserviceAmenityDTO> toPropertyAmenities(List<PropertyAmenitiesEntity> propertyAmenities){
         List<InterserviceAmenityDTO> amenities=new ArrayList<>();
         for(PropertyAmenitiesEntity propertyAmenity : propertyAmenities){
+            if(propertyAmenity.getAmenity()==null){
+                continue;
+            }
             InterserviceAmenityDTO dto=InterserviceAmenityDTO.builder()
-                    .amenityId(propertyAmenity.getId())
+                    .amenityId(propertyAmenity.getAmenity().getId())
                     .amenityName(propertyAmenity.getAmenity().getAmenityName())
                     .build();
             amenities.add(dto);
@@ -81,8 +87,11 @@ public class InterserviceMapper implements IInterserviceRoomMapper {
     private List<InterserviceAmenityDTO> toRoomAmenities(List<RoomAmenitiesEntity> roomAmenities){
         List<InterserviceAmenityDTO> amenities=new ArrayList<>();
         for(RoomAmenitiesEntity roomAmenity : roomAmenities){
+            if(roomAmenity.getAmenity()==null){
+                continue;
+            }
             InterserviceAmenityDTO dto=InterserviceAmenityDTO.builder()
-                    .amenityId(roomAmenity.getId())
+                    .amenityId(roomAmenity.getAmenity().getId())
                     .amenityName(roomAmenity.getAmenity().getAmenityName())
                     .build();
             amenities.add(dto);
@@ -108,8 +117,6 @@ public class InterserviceMapper implements IInterserviceRoomMapper {
                 .roomDescription(room.getRoomDescription())
                 .noOfRooms(room.getNoOfRooms())
                 .pricePerNight(room.getPricePerNight())
-                .isHourlyStayAvailable(room.isHourlyStayAvailable())
-                .pricePerHour(room.getPricePerHour())
                 .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                 .roomImagesURL(imagesUrl)
                 .roomVerificationStatus(room.getRoomVerificationStatus())

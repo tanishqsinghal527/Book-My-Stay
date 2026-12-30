@@ -16,10 +16,10 @@ import java.util.UUID;
 public interface RoomRepository extends JpaRepository<RoomEntity, UUID> {
 
     @Modifying
-    @Query(value = "UPDATE room SET active_status_enums = 'INACTIVE' where property_id = :propertyId",nativeQuery = true)
+    @Query(value = "UPDATE Room SET active_status_enums = 'INACTIVE' where property_id = :propertyId",nativeQuery = true)
     int updateRoomStatusToInactiveByPropertyId(@Param("propertyId") UUID propertyId);
 
-    @Query(value = "SELECT room_id from ROOM where property_id= :propertyId",nativeQuery = true)
+    @Query(value = "SELECT id from Room where property_id= :propertyId",nativeQuery = true)
     List<UUID> getRoomIdByPropertyId(@Param("propertyId") UUID propertyId);
 
     Optional<RoomEntity> findByRoomTypeAndPropertyId(RoomTypeEnums roomType, UUID propertyId);

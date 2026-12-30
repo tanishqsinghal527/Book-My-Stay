@@ -24,7 +24,10 @@ public class AmenityService implements IAmenityService {
     @Override
     public GetAllAmenitiesResDTO getAllRoomAmenities() {
         List<AmenityEntity> amenities=amenityRepository.findByAmenityType(AmenityTypeEnums.ROOM_AMENITY)
-                .orElseThrow(()-> new NotFoundException("Room Amenities not found"));
+                .orElse(List.of());
+        if(amenities.isEmpty()){
+            throw new NotFoundException("Room Amenities not found");
+        }
         return GetAllAmenitiesResDTO.builder().amenities(
                 amenities.stream().map(amenity->{
                     return AmenityResDTO.builder()
@@ -37,7 +40,10 @@ public class AmenityService implements IAmenityService {
     @Override
     public GetAllAmenitiesResDTO getAllPropertyAmenities() {
         List<AmenityEntity> amenities=amenityRepository.findByAmenityType(AmenityTypeEnums.PROPERTY_AMENITY)
-                .orElseThrow(()-> new NotFoundException("Property Amenities not found"));
+                .orElse(List.of());
+        if(amenities.isEmpty()){
+            throw new NotFoundException("Property Amenities not found");
+        }
         return GetAllAmenitiesResDTO.builder().amenities(
                 amenities.stream().map(amenity->{
                     return AmenityResDTO.builder()

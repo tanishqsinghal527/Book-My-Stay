@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
@@ -48,10 +49,12 @@ public class DeleteRoom implements IRoomSteps{
             throw new InvalidException("Registration not completed so you can only cancel registration");
         }
         PropertyEntity property=room.getProperty();
+        List<RoomImageEntity> roomImages=new ArrayList<>(room.getRoomImagesURL());
+        String thumbnailImagePublicId=room.getRoomThumbnailImagePublicId();
         property.getRooms().remove(room);
         propertyRepository.save(property);
         roomRepository.delete(room);
-        deleteImagesFromCloudinary(room.getRoomImagesURL(),room.getRoomThumbnailImagePublicId());
+        deleteImagesFromCloudinary(roomImages,thumbnailImagePublicId);
         UUID propertyId=property.getId();
         deletePropertyFromRedis(propertyId);
         refreshElasticSearch(propertyId);
@@ -61,9 +64,13 @@ public class DeleteRoom implements IRoomSteps{
 
     private void deleteImagesFromCloudinary(List<RoomImageEntity> images,String thumbnailImagePublicId){
         for(RoomImageEntity image : images){
-            kafkaProducer.deleteImagesPublisher(image.getPublicId());
+            if(image.getPublicId()!=null && !image.getPublicId().isBlank()){
+                kafkaProducer.deleteImagesPublisher(image.getPublicId());
+            }
         }
-        kafkaProducer.deleteImagesPublisher(thumbnailImagePublicId);
+        if(thumbnailImagePublicId!=null && !thumbnailImagePublicId.isBlank()){
+            kafkaProducer.deleteImagesPublisher(thumbnailImagePublicId);
+        }
     }
 
     private void deleteRoomFromAvailabilityProduceEvent(UUID propertyId, RoomEntity room){
@@ -80,6 +87,8 @@ public class DeleteRoom implements IRoomSteps{
                     .noOfRooms(room.getNoOfRooms())
                     .pricePerNight(room.getPricePerNight())
                     .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
+                    .roomActiveStatus(room.getActiveStatusEnums())
+                    .roomVerificationStatus(room.getRoomVerificationStatus())
                     .build();
             kafkaProducer.deleteFromAvailabilityPublisher(event);
             log.info("room with id: {} added to deleteRoomFromAvailabilityProduceEvent ",room.getId());

@@ -53,23 +53,21 @@ public class ActiveStatusService implements IActiveStatusService {
         return "Property status changes to: "+status;
     }
 
-    @Transactional
     private String changeRoomStatusToInactiveByPropertyId(UUID propertyId,List<RoomEntity> rooms){
         if(rooms==null || rooms.isEmpty() ){
             return  " no room present in this property";
         }
-        int rowsUpdated= roomRepository.updateRoomStatusToInactiveByPropertyId(propertyId);
-        if(rowsUpdated!=rooms.size()){
-            throw new InvalidException("Some error occurred please try again later");
-        }
+        roomRepository.updateRoomStatusToInactiveByPropertyId(propertyId);
         log.info("rooms : {}",rooms);
         for(RoomEntity room : rooms){
-            log.info("hi hi hi hi");
-            changeAvailabilityStatus(room,propertyId,ActiveStatusEnums.INACTIVE);
+            if(room.getActiveStatusEnums()==ActiveStatusEnums.ACTIVE){
+                changeAvailabilityStatus(room,propertyId,ActiveStatusEnums.INACTIVE);
+            }
         }
         return "added to kafka successfully";
     }
 
+    @Transactional
     @Override
     public String changeRoomActiveStatusByRoomId(UUID hostId,UUID roomId, ActiveStatusEnums status){
         RoomEntity room=roomRepository.findById(roomId)
@@ -83,7 +81,7 @@ public class ActiveStatusService implements IActiveStatusService {
         if(status== ActiveStatusEnums.ACTIVE && room.getRoomVerificationStatus() != VerificationStatusEnums.VERIFIED){
             return "room Not verified so you can't activate your room";
         }
-        if(room.getProperty().getPropertyStatus()!=ActiveStatusEnums.ACTIVE){
+        if(status== ActiveStatusEnums.ACTIVE && room.getProperty().getPropertyStatus()!=ActiveStatusEnums.ACTIVE){
             throw new InvalidException("Activate Property First");
         }
         room.setActiveStatusEnums(status);
@@ -126,6 +124,7 @@ public class ActiveStatusService implements IActiveStatusService {
                 .pricePerNight(room.getPricePerNight())
                 .roomThumbnailImageURL(room.getRoomThumbnailImageURL())
                 .roomActiveStatus(availabilityStatus)
+                .roomVerificationStatus(room.getRoomVerificationStatus())
                 .build();
         kafkaProducer.changeAvailabilityStatusPublisher(event);
     }

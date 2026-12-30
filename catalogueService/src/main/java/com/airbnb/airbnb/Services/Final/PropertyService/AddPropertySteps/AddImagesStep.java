@@ -48,12 +48,12 @@ public class AddImagesStep implements IStep {
         }
         // checking url's exist in cloudinary or not
         ValidateImageResDTO thumbnailImageValidation=imageServiceGateway.validateImageAndPublicId(thumbnailImageURL,thumbnailImagePublicId);
-        if(!thumbnailImageValidation.isExist()){
-            throw new InvalidException(thumbnailImageValidation.getMessage());
+        if(thumbnailImageValidation==null || !thumbnailImageValidation.isExist()){
+            throw new InvalidException(thumbnailImageValidation!=null ? thumbnailImageValidation.getMessage() : "Unable to validate thumbnail image");
         }
         ValidateImageResDTO licenceImageValidation=imageServiceGateway.validateImageAndPublicId(licenceImageURL,licenceImagePublicId);
-        if(!licenceImageValidation.isExist()){
-            throw new InvalidException(thumbnailImageValidation.getMessage());
+        if(licenceImageValidation==null || !licenceImageValidation.isExist()){
+            throw new InvalidException(licenceImageValidation!=null ? licenceImageValidation.getMessage() : "Unable to validate licence image");
         }
         checkUrl(propertyImagesURL);
         // performing task
@@ -71,10 +71,10 @@ public class AddImagesStep implements IStep {
         }else {
             deleteImagesFromCloudinary(property.getPropertyImagesURL());
         }
-        if(property.getThumbnailImageURL()==null || !property.getThumbnailImageURL().isBlank()){
+        if(property.getThumbnailImagePublicId()!=null && !property.getThumbnailImagePublicId().isBlank()){
             kafkaProducer.deleteImagesPublisher(property.getThumbnailImagePublicId());
         }
-        if(property.getLicenceImageUrl()==null || !property.getLicenceImageUrl().isBlank()){
+        if(property.getLicenceImagePublicId()!=null && !property.getLicenceImagePublicId().isBlank()){
             kafkaProducer.deleteImagesPublisher(property.getLicenceImagePublicId());
         }
         property.getPropertyImagesURL().clear();
@@ -88,9 +88,10 @@ public class AddImagesStep implements IStep {
     }
 
     private void deleteImagesFromCloudinary(List<PropertyImageEntity> images){
-        log.info("implement method to delete images in room delete step");
         for(PropertyImageEntity image : images){
-            kafkaProducer.deleteImagesPublisher(image.getPublicId());
+            if(image.getPublicId()!=null && !image.getPublicId().isBlank()){
+                kafkaProducer.deleteImagesPublisher(image.getPublicId());
+            }
         }
     }
 
@@ -98,8 +99,8 @@ public class AddImagesStep implements IStep {
         log.info("checking for property images url");
         for(PropertyImageReqDTO image : images){
             ValidateImageResDTO res=imageServiceGateway.validateImageAndPublicId(image.getImageUrl(),image.getPublicId());
-            if(!res.isExist()){
-                throw new InvalidException(res.getMessage());
+            if(res==null || !res.isExist()){
+                throw new InvalidException(res!=null ? res.getMessage() : "Unable to validate property image");
             }
             log.info("for image {} res is {}",image,res);
         }

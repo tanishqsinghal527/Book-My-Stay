@@ -32,10 +32,6 @@ public class AddRoomPrices implements IRoomSteps{
         log.info("room found");
         room.setPricePerNight((double)context.get("pricePerNight"));
         log.info("price set");
-        room.setHourlyStayAvailable((Boolean) context.get("isHourlyStayAvailable"));
-        log.info("hourly stay set");
-        room.setPricePerHour((double)context.get("pricePerHour"));
-        log.info("price per hour set");
         roomRepository.save(room);
         return "Congratulations, room added successfully!! We will soon start the verification step.";
     }

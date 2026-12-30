@@ -2,8 +2,12 @@ package com.airbnb.airbnb.Services.Final.RoomService;
 
 import com.airbnb.airbnb.DTO.AddAmenitiesReqDTO;
 import com.airbnb.airbnb.DTO.RoomDTOS.*;
+import com.airbnb.airbnb.Entities.RoomEntity;
 import com.airbnb.airbnb.Enums.RoomStepsEnums;
 import com.airbnb.airbnb.Enums.VerificationStatusEnums;
+import com.airbnb.airbnb.Repository.WriteRepositories.RoomRepository;
+import com.airbnb.airbnb.Services.Final.ElasticSearchService.IElasticSearchService;
+import com.airbnb.airbnb.Services.Final.RedisService.IRedisService;
 import com.airbnb.airbnb.Services.Final.VerificationAndActiveStatusService.IVerificationService;
 import com.airbnb.airbnb.Services.Final.RoomService.Steps.IRoomSteps;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +24,19 @@ public class RoomModifyService implements IRoomModifyService {
 
     private final HashMap<RoomStepsEnums, IRoomSteps> roomStepObj;
     private final IVerificationService verificationStatus;
+    private final RoomRepository roomRepository;
+    private final IRedisService redisService;
+    private final IElasticSearchService elasticSearchService;
+
+    private void refreshPropertyCaches(UUID roomId){
+        RoomEntity room=roomRepository.findById(roomId).orElse(null);
+        if(room!=null && room.getProperty()!=null){
+            UUID propertyId=room.getProperty().getId();
+            redisService.deletePropertyById(propertyId);
+            elasticSearchService.deletePropertyById(propertyId);
+            elasticSearchService.addPropertyById(propertyId);
+        }
+    }
 
     @Transactional
     @Override
@@ -31,6 +48,7 @@ public class RoomModifyService implements IRoomModifyService {
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_TYPE);
         step2.execute(context);
+        refreshPropertyCaches(roomId);
         return "Room type modified successfully";
     }
 
@@ -47,6 +65,7 @@ public class RoomModifyService implements IRoomModifyService {
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_BASIC_DETAILS);
         step2.execute(context);
+        refreshPropertyCaches(roomId);
         return "Room details modified";
     }
 
@@ -63,6 +82,7 @@ public class RoomModifyService implements IRoomModifyService {
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_ACCOMMODATION);
         step2.execute(context);
+        refreshPropertyCaches(roomId);
         return "accommodation details modified";
     }
 
@@ -77,6 +97,7 @@ public class RoomModifyService implements IRoomModifyService {
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_AMENITIES);
         step2.execute(context);
+        refreshPropertyCaches(roomId);
         return "amenities modified";
     }
 
@@ -95,7 +116,7 @@ public class RoomModifyService implements IRoomModifyService {
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_IMAGES);
         step2.execute(context);
         verificationStatus.changeRoomVerificationStatus(roomId,VerificationStatusEnums.PENDING);
-        return "images modified. It also lead to loss of verification status and your property become inactive. To activate again schedule a verification";
+        return "images modified. It also lead to loss of verification status and your room becomes inactive. To activate again schedule a verification";
     }
 
     @Transactional
@@ -108,6 +129,7 @@ public class RoomModifyService implements IRoomModifyService {
         // doing step
         IRoomSteps step2=roomStepObj.get(RoomStepsEnums.ADD_ROOM_PRICES);
         step2.execute(context);
+        refreshPropertyCaches(roomId);
         return "prices modified";
     }
 

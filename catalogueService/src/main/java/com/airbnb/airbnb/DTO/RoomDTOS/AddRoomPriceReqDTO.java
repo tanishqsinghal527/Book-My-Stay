@@ -15,9 +15,4 @@ public class AddRoomPriceReqDTO {
     private double pricePerNight;
 
 
-    private Boolean hourlyStayAvailable;
-
-    private double pricePerHour;
-
-
 }
