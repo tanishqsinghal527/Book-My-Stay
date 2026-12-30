@@ -35,7 +35,7 @@ public class ImageController {
 
     @PostMapping("/internal/validate")
     public ValidateImageResDTO valideImageUrlAndPublicid(@RequestBody ValidateImageReqDTO dto){
-        return validateService.valideImageUrlAndPublicid(dto.getImageUrl(),dto.getPublicId());
+        return validateService.valideImageUrlAndPublicid(dto.getImageUrl(), dto.getPublicId(), dto.getUploadId(), dto.getUploadType());
     }
 
 

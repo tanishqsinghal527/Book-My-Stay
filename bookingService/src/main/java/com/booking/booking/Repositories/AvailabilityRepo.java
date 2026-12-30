@@ -46,6 +46,15 @@ public interface AvailabilityRepo extends JpaRepository<AvailabilityEntity, UUID
 
     AvailabilityEntity findByRoomIdAndDate(UUID roomId,LocalDate date);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM AvailabilityEntity a WHERE a.roomId = :roomId AND a.date >= :fromDate ORDER BY a.date ASC")
+    List<AvailabilityEntity> findFutureByRoomIdForUpdate(@Param("roomId") UUID roomId,
+                                                         @Param("fromDate") LocalDate fromDate);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM AvailabilityEntity a WHERE a.roomId = :roomId AND a.date >= :fromDate")
+    int deleteFutureByRoomId(@Param("roomId") UUID roomId,
+                             @Param("fromDate") LocalDate fromDate);
 
     @Modifying
     @Query(value = "INSERT INTO availability (id, created_at, updated_at, room_id, date, no_of_rooms_left) " +

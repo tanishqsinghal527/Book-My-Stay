@@ -9,6 +9,6 @@ import java.util.UUID;
 
 public interface IPropertyGateway {
 
-    @GET("/api/catalogue/properties/{propertyId}/interservice")
+    @GET("/api/v1/catalogue/internal/properties/{propertyId}")
     public Call<PropertyResDTO> getPropertyById(@Path("propertyId") UUID propertyId);
 }

@@ -1,0 +1,45 @@
+package com.ImageService.ImageService;
+
+import com.ImageService.ImageService.DTO.ValidateImageResDTO;
+import com.ImageService.ImageService.Entities.ImageEntity;
+import com.ImageService.ImageService.Enums.UploadTypeEnum;
+import com.ImageService.ImageService.Repository.ImageRepo;
+import com.ImageService.ImageService.Service.ValidateService;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ValidateServiceFixesTest {
+
+    @Test
+    void rejectsMismatchedUrlOrUploadIdOrUploadType() {
+        ImageRepo repo = mock(ImageRepo.class);
+        ValidateService service = new ValidateService(repo);
+
+        ImageEntity record = ImageEntity.builder()
+                .publicId("pub-1")
+                .imageUrl("https://res.cloudinary.com/demo/image/upload/pub-1.jpg")
+                .uploadId("prop-1")
+                .uploadType(UploadTypeEnum.PROPERTY)
+                .build();
+        when(repo.findByPublicId("pub-1")).thenReturn(record);
+
+        ValidateImageResDTO wrongUrl = service.valideImageUrlAndPublicid(
+                "https://res.cloudinary.com/demo/image/upload/other.jpg", "pub-1", "prop-1", UploadTypeEnum.PROPERTY);
+        assertFalse(wrongUrl.isExist());
+
+        ValidateImageResDTO wrongUploadId = service.valideImageUrlAndPublicid(
+                record.getImageUrl(), "pub-1", "prop-2", UploadTypeEnum.PROPERTY);
+        assertFalse(wrongUploadId.isExist());
+
+        ValidateImageResDTO wrongType = service.valideImageUrlAndPublicid(
+                record.getImageUrl(), "pub-1", "prop-1", UploadTypeEnum.ROOM);
+        assertFalse(wrongType.isExist());
+
+        when(repo.findByPublicId("missing")).thenReturn(null);
+        ValidateImageResDTO missing = service.valideImageUrlAndPublicid(
+                "https://example.com/a.jpg", "missing", "prop-1", UploadTypeEnum.PROPERTY);
+        assertFalse(missing.isExist());
+    }
+}

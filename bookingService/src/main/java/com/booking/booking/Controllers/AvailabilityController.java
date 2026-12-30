@@ -35,13 +35,13 @@ public class AvailabilityController {
 
     // inter service communication api
     @PatchMapping("/internal/availability/rooms/status")
-    public String changeAvailabilityStatus(RoomEventInterserviceDTO dto){
+    public String changeAvailabilityStatus(@RequestBody RoomEventInterserviceDTO dto){
         return availabilityService.changeAvailabilityStatus(dto);
     }
 
     // inter service communication api
     @DeleteMapping("/internal/availability/rooms/")
-        public String deleteRoomFromAvailability(RoomEventInterserviceDTO dto){
+    public String deleteRoomFromAvailability(@RequestBody RoomEventInterserviceDTO dto){
         return availabilityService.deleteRoomFromAvailability(dto);
     }
 }

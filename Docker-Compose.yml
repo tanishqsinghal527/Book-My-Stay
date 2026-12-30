@@ -1,6 +1,6 @@
 version: "3"
 networks:
-  communication-chanel:
+  communication-channel:
     driver: bridge
 services:
   Auth-Service:
@@ -11,18 +11,27 @@ services:
       - 3000:8080
   Catalogue-Service:
     build: ./catalogueService
+    environment:
+      BOOKING_SERVICE_URL: http://Booking-Service:8082
+      IMAGE_SERVICE_URL: http://Image-Service:8083
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ELASTICSEARCH_URIS: http://elasticsearch:9200
     networks:
       - communication-channel
     ports:
       - 3001:8081
   Booking-Service:
     build: ./bookingService
+    environment:
+      CATALOGUE_SERVICE_URL: http://Catalogue-Service:8081
     networks:
       - communication-channel
     ports:
       - 3002:8082
   Image-Service:
-    build: ./imageService
+    build: ./ImageService
     networks:
       - communication-channel
     ports:
