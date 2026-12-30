@@ -14,12 +14,24 @@ import java.util.UUID;
 @Repository
 public interface AvailabilityRepo extends JpaRepository<AvailabilityEntity, UUID> {
 
-    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left > 0"
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left > 0 " +
+            "AND date >= :fromDate AND date <= :toDate ORDER BY date ASC", nativeQuery = true)
+    List<AvailabilityEntity> findAvailableDatesInWindow(@Param("roomId") UUID roomId,
+                                                        @Param("fromDate") LocalDate fromDate,
+                                                        @Param("toDate") LocalDate toDate);
+
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left = 0 " +
+            "AND date >= :fromDate AND date <= :toDate ORDER BY date ASC", nativeQuery = true)
+    List<AvailabilityEntity> findBookedDatesInWindow(@Param("roomId") UUID roomId,
+                                                     @Param("fromDate") LocalDate fromDate,
+                                                     @Param("toDate") LocalDate toDate);
+
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left > 0 ORDER BY date ASC"
             , nativeQuery = true)
     List<AvailabilityEntity> findAvailableDates(@Param("roomId") UUID roomId);
 
 
-    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left = 0 "
+    @Query(value = "SELECT * FROM availability WHERE room_id = :roomId AND no_of_rooms_left = 0 ORDER BY date ASC"
             , nativeQuery = true)
     List<AvailabilityEntity> findBookedDates(@Param("roomId") UUID roomId);
 
@@ -37,6 +49,24 @@ public interface AvailabilityRepo extends JpaRepository<AvailabilityEntity, UUID
                          @Param("checkInDate") LocalDate checkInDate,
                          @Param("checkOutDate") LocalDate checkOutDate,
                          @Param("quantity") int quantity);
+
+    @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left + :quantity WHERE room_id = :roomId " +
+            "AND date >= :checkInDate AND date < :checkOutDate AND no_of_rooms_left + :quantity <= :maxStock", nativeQuery = true)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    int releaseReservationBounded(@Param("roomId") UUID roomId,
+                                  @Param("checkInDate") LocalDate checkInDate,
+                                  @Param("checkOutDate") LocalDate checkOutDate,
+                                  @Param("quantity") int quantity,
+                                  @Param("maxStock") int maxStock);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = "INSERT INTO availability (id, created_at, updated_at, room_id, date, no_of_rooms_left) " +
+            "VALUES (:id, CURDATE(), CURDATE(), :roomId, :date, :noOfRoomsLeft) " +
+            "ON DUPLICATE KEY UPDATE no_of_rooms_left = no_of_rooms_left", nativeQuery = true)
+    int insertMissingDateIgnore(@Param("id") UUID id,
+                                @Param("roomId") UUID roomId,
+                                @Param("date") LocalDate date,
+                                @Param("noOfRoomsLeft") int noOfRoomsLeft);
 
     @Query(value = "UPDATE availability SET no_of_rooms_left = no_of_rooms_left + :quantity WHERE room_id = :roomId " +
             "AND date >= :checkInDate AND date < :checkOutDate", nativeQuery = true)

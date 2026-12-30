@@ -55,15 +55,24 @@ public class BookingReadService implements IBookingReadService{
         return getBookings(bookings);
     }
 
-    private List<BookingReadDTO> getBookings(List<BookingViewEntity> bookings){
-        List<BookingReadDTO> bookingReadDTOS=new ArrayList<>();
-        for(BookingViewEntity booking:bookings){
-            long totalNights= ChronoUnit.DAYS.between(booking.getCheckInDate(),booking.getCheckOutDate());
-            double accommodationAmount=priceUtil.calculateAccommodationCost(booking.getNoOfRooms(),booking.getPricePerNight(),totalNights);
-            double gstAmount=priceUtil.calculateGstAmountUsingCustomGst(accommodationAmount,booking.getGstPercentage());
-            // excluding convenience fee
-            double totalPrice=accommodationAmount + gstAmount;
-            BookingReadDTO dto=bookingReadMapper.toBookingReadDTO(booking,totalPrice,accommodationAmount,gstAmount,totalNights);
+    private List<BookingReadDTO> getBookings(List<BookingViewEntity> bookings) {
+        List<BookingReadDTO> bookingReadDTOS = new ArrayList<>();
+        for (BookingViewEntity booking : bookings) {
+            long totalNights = ChronoUnit.DAYS.between(booking.getCheckInDate(), booking.getCheckOutDate());
+            // Use stored decimal line amounts with BigDecimal fallback for legacy rows (B15)
+            java.math.BigDecimal acc = booking.getLineAccommodationAmount() != null
+                    ? booking.getLineAccommodationAmount().setScale(2, java.math.RoundingMode.HALF_UP)
+                    : java.math.BigDecimal.valueOf(priceUtil.calculateAccommodationCost(
+                            booking.getNoOfRooms(), booking.getPricePerNight(), totalNights));
+            java.math.BigDecimal gst = booking.getLineGstAmount() != null
+                    ? booking.getLineGstAmount().setScale(2, java.math.RoundingMode.HALF_UP)
+                    : java.math.BigDecimal.valueOf(priceUtil.calculateGstAmountUsingCustomGst(
+                            acc.doubleValue(), booking.getGstPercentage()));
+            java.math.BigDecimal total = booking.getLineTotalAmount() != null
+                    ? booking.getLineTotalAmount().setScale(2, java.math.RoundingMode.HALF_UP)
+                    : acc.add(gst).setScale(2, java.math.RoundingMode.HALF_UP);
+            BookingReadDTO dto = bookingReadMapper.toBookingReadDTO(
+                    booking, total.doubleValue(), acc.doubleValue(), gst.doubleValue(), totalNights);
             bookingReadDTOS.add(dto);
         }
         return bookingReadDTOS;

@@ -35,35 +35,58 @@ public class RoomModifyService implements IRoomModifyService {
     private void enqueueDurableSync(UUID roomId, boolean refreshFeed) {
         RoomEntity room = roomRepository.findById(roomId).orElse(null);
         if (room != null && room.getProperty() != null) {
-            PropertyEntity property = room.getProperty();
+            PropertyEntity property = propertyRepository.findByIdForUpdate(room.getProperty().getId())
+                    .orElse(room.getProperty());
             property.bumpVersion();
             propertyRepository.save(property);
             outboxService.enqueueDurableCacheAndSearchSync(property.getId(), refreshFeed, property.getDataVersion());
         }
     }
 
+    /**
+     * Advances confirmedStock ONLY when BookingService acknowledges the matching/newer version (B05).
+     */
     @Transactional
     public void confirmStockSynced(UUID roomId, int syncedStock, Long roomVersion) {
-        roomRepository.findById(roomId).ifPresent(room -> {
-            if (roomVersion != null && room.getRoomVersion() != null && roomVersion < room.getRoomVersion()) {
+        roomRepository.findByIdForUpdate(roomId).ifPresent(room -> {
+            if (roomVersion != null && room.getConfirmedStockVersion() != null
+                    && roomVersion < room.getConfirmedStockVersion()) {
                 return;
             }
             room.setConfirmedStock(syncedStock);
-            room.setStockSyncStatus("SYNCED");
-            room.setLastStockError(null);
+            if (roomVersion != null) {
+                room.setConfirmedStockVersion(roomVersion);
+            }
+            if (room.getPendingStockVersion() == null
+                    || (roomVersion != null && roomVersion >= room.getPendingStockVersion())) {
+                room.setNoOfRooms(syncedStock);
+                room.setRequestedStock(null);
+                room.setPendingStockVersion(null);
+                room.setStockSyncStatus("SYNCED");
+                room.setLastStockError(null);
+            }
             roomRepository.save(room);
         });
     }
 
+    /**
+     * Reverts stock ONLY back to last Booking-acknowledged confirmedStock, and ignores stale rejections
+     * so 10 -> 5 -> 4 never restores unconfirmed 5 when 4 is rejected (B05).
+     */
     @Transactional
     public void revertRejectedStockChange(UUID roomId, Long rejectedVersion, String reason) {
-        roomRepository.findById(roomId).ifPresent(room -> {
-            if (rejectedVersion != null && room.getRoomVersion() != null && rejectedVersion < room.getRoomVersion()) {
+        roomRepository.findByIdForUpdate(roomId).ifPresent(room -> {
+            if (room.getPendingStockVersion() != null && rejectedVersion != null
+                    && rejectedVersion < room.getPendingStockVersion()) {
+                log.info("Ignoring stale stock rejection v{} for roomId={} (active pending v{})",
+                        rejectedVersion, roomId, room.getPendingStockVersion());
                 return;
             }
             if (room.getConfirmedStock() != null) {
                 room.setNoOfRooms(room.getConfirmedStock());
             }
+            room.setRequestedStock(null);
+            room.setPendingStockVersion(null);
             room.setStockSyncStatus("REJECTED");
             String msg = reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason;
             room.setLastStockError(msg);
@@ -88,10 +111,14 @@ public class RoomModifyService implements IRoomModifyService {
     @Transactional
     @Override
     public String modifyRoomBasicDetails(UUID hostId, UUID roomId, AddRoomBasicDetailsReqDTO dto) {
-        RoomEntity before = roomRepository.findById(roomId).orElse(null);
-        Integer oldStock = before != null ? before.getNoOfRooms() : null;
+        // Lock room to serialize version increments & separate confirmed vs requested stock (B05, C01)
+        RoomEntity before = roomRepository.findByIdForUpdate(roomId).orElse(null);
+        Integer baseConfirmed = before != null
+                ? (before.getConfirmedStock() != null ? before.getConfirmedStock() : before.getNoOfRooms())
+                : null;
+        Integer previousValue = before != null ? before.getNoOfRooms() : null;
         if (before != null && before.getConfirmedStock() == null) {
-            before.setConfirmedStock(oldStock);
+            before.setConfirmedStock(baseConfirmed);
             roomRepository.save(before);
         }
 
@@ -104,16 +131,19 @@ public class RoomModifyService implements IRoomModifyService {
         context.put("hostId", hostId);
         roomStepObj.get(RoomStepsEnums.ADD_ROOM_BASIC_DETAILS).execute(context);
 
-        RoomEntity updated = roomRepository.findById(roomId).orElse(null);
+        RoomEntity updated = roomRepository.findByIdForUpdate(roomId).orElse(null);
         if (updated != null && updated.getProperty() != null
-                && oldStock != null && oldStock != updated.getNoOfRooms()
+                && previousValue != null && dto.getNoOfRooms() != previousValue
                 && updated.getRoomVerificationStatus() == VerificationStatusEnums.VERIFIED) {
-            // Track pending stock sync and bump monotonic version (B05, C01)
-            // Applies to INACTIVE verified rooms as well so future bookings stay consistent
-            updated.setConfirmedStock(oldStock);
+            // Preserve true Booking-confirmed stock; never overwrite it with a prior unconfirmed edit (B05)
+            if (updated.getConfirmedStock() == null && baseConfirmed != null) {
+                updated.setConfirmedStock(baseConfirmed);
+            }
+            updated.setRequestedStock(updated.getNoOfRooms());
+            long nextVersion = updated.nextRoomVersion();
+            updated.setPendingStockVersion(nextVersion);
             updated.setStockSyncStatus("PENDING");
             updated.setLastStockError(null);
-            long nextVersion = updated.nextRoomVersion();
             roomRepository.save(updated);
 
             BookingServiceKafkaEvent stockEvent = BookingServiceKafkaEvent.builder()
@@ -126,7 +156,7 @@ public class RoomModifyService implements IRoomModifyService {
                     .noOfBedrooms(updated.getNoOfBedrooms())
                     .noOfBathrooms(updated.getNoOfBathrooms())
                     .roomDescription(updated.getRoomDescription())
-                    .noOfRooms(updated.getNoOfRooms())
+                    .noOfRooms(updated.getRequestedStock())
                     .pricePerNight(updated.getPricePerNight())
                     .roomThumbnailImageURL(updated.getRoomThumbnailImageURL())
                     .roomActiveStatus(updated.getActiveStatusEnums())

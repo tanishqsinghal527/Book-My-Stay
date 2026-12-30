@@ -3,6 +3,7 @@ package com.authService.authService.Service;
 import com.authService.authService.DTOS.*;
 import com.authService.authService.Entity.UserEntity;
 import com.authService.authService.Enums.UserRolesEnums;
+import com.authService.authService.Exceptions.ConflictException;
 import com.authService.authService.Exceptions.InvalidException;
 import com.authService.authService.Exceptions.NotFoundException;
 import com.authService.authService.Repositories.UserRepo;
@@ -51,7 +52,7 @@ public class RegisterService implements IRegisterService {
         }
         String email = normalizeEmail(dto.getEmail());
         if (userRepo.findByEmail(email).isPresent()) {
-            throw new InvalidException("User with this email already exists");
+            throw new ConflictException("User with this email already exists");
         }
         List<UserRolesEnums> roles = new ArrayList<>();
         roles.add(UserRolesEnums.GUEST);
@@ -65,7 +66,13 @@ public class RegisterService implements IRegisterService {
         try {
             userRepo.saveAndFlush(user);
         } catch (DataIntegrityViolationException ex) {
-            throw new InvalidException("User with this email already exists");
+            String msg = ex.getMostSpecificCause() != null
+                    ? ex.getMostSpecificCause().getMessage().toLowerCase(Locale.ROOT)
+                    : "";
+            if (msg.contains("uk_user_email") || msg.contains("email") || msg.contains("duplicate")) {
+                throw new ConflictException("User with this email already exists");
+            }
+            throw ex;
         }
         return RegisterUserResDTO.builder()
                 .message("User registered successfully")

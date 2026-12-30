@@ -70,6 +70,15 @@ public class RoomEntity extends BaseEntity{
     @Column(name = "confirmed_stock")
     private Integer confirmedStock;
 
+    @Column(name = "requested_stock")
+    private Integer requestedStock;
+
+    @Column(name = "pending_stock_version")
+    private Long pendingStockVersion;
+
+    @Column(name = "confirmed_stock_version")
+    private Long confirmedStockVersion;
+
     @Builder.Default
     @Column(name = "stock_sync_status", nullable = false, length = 32)
     private String stockSyncStatus = "SYNCED";

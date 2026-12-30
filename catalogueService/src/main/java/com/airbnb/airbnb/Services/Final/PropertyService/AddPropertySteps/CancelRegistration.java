@@ -49,9 +49,7 @@ public class CancelRegistration implements IStep {
         if (anyCancelled) {
             throw new ConflictException("Registration already cancelled.");
         }
-        boolean allCompleted = lockedSteps.stream()
-                .allMatch(s -> s.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.COMPLETED);
-        if (allCompleted) {
+        if (registrationStepStatusService.getRegistrationStatusEnums(registrationId) == RegistrationStatusEnums.COMPLETED) {
             throw new ConflictException("Registration already completed. So can't cancel it.");
         }
 

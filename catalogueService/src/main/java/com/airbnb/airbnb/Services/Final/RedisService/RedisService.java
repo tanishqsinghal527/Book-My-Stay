@@ -40,6 +40,11 @@ public class RedisService implements IRedisService {
         return redisReadRepository.findPropertyById(propertyId);
     }
 
+    @Override
+    public java.util.Map<UUID, RedisPropertyDetailedDTO> getPropertiesByIds(List<UUID> propertyIds) {
+        return redisReadRepository.findPropertiesByIds(propertyIds);
+    }
+
     @Transactional(readOnly = true)
     @Override
     public void writeByPropertyId(UUID propertyId) {
@@ -69,8 +74,13 @@ public class RedisService implements IRedisService {
 
     @Override
     public void deletePropertyById(UUID propertyId) {
-        boolean isDeleted = redisWriteRepository.deletePropertyById(propertyId);
-        log.info("Redis cache evicted for property {}: {}", propertyId, isDeleted);
+        deletePropertyById(propertyId, null);
+    }
+
+    @Override
+    public void deletePropertyById(UUID propertyId, Long aggregateVersion) {
+        boolean isDeleted = redisWriteRepository.deletePropertyById(propertyId, aggregateVersion);
+        log.info("Redis cache evicted for property {} (version={}): {}", propertyId, aggregateVersion, isDeleted);
     }
 
     @Override

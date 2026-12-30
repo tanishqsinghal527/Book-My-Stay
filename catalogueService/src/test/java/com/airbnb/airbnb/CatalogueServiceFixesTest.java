@@ -362,28 +362,30 @@ class CatalogueServiceFixesTest {
     @Test
     void amenityDeletionPublishesSyncEventForPropertyAndRoomAmenities() {
         AmenityRepository amenityRepo = mock(AmenityRepository.class);
+        PropertyRepository propRepo = mock(PropertyRepository.class);
         OutboxService outbox = mock(OutboxService.class);
-        AmenityService service = new AmenityService(amenityRepo, outbox);
+        AmenityService service = new AmenityService(amenityRepo, propRepo, outbox);
 
         UUID amenityId = UUID.randomUUID();
         UUID prop1Id = UUID.randomUUID();
         UUID prop2Id = UUID.randomUUID();
+        PropertyEntity prop1 = PropertyEntity.builder().id(prop1Id).dataVersion(1L).build();
+        PropertyEntity prop2 = PropertyEntity.builder().id(prop2Id).dataVersion(2L).build();
         AmenityEntity amenity = AmenityEntity.builder()
                 .id(amenityId)
-                .propertyAmenities(List.of(PropertyAmenitiesEntity.builder()
-                        .property(PropertyEntity.builder().id(prop1Id).build())
-                        .build()))
+                .propertyAmenities(List.of(PropertyAmenitiesEntity.builder().property(prop1).build()))
                 .roomAmenities(List.of(RoomAmenitiesEntity.builder()
-                        .room(RoomEntity.builder().property(PropertyEntity.builder().id(prop2Id).build()).build())
-                        .build()))
+                        .room(RoomEntity.builder().property(prop2).build()).build()))
                 .build();
         when(amenityRepo.findById(amenityId)).thenReturn(Optional.of(amenity));
+        when(propRepo.findByIdForUpdate(prop1Id)).thenReturn(Optional.of(prop1));
+        when(propRepo.findByIdForUpdate(prop2Id)).thenReturn(Optional.of(prop2));
 
         service.deleteAmenity(amenityId);
 
         verify(amenityRepo).delete(amenity);
-        verify(outbox).enqueueDurableCacheAndSearchSync(prop1Id, false, null);
-        verify(outbox).enqueueDurableCacheAndSearchSync(prop2Id, false, null);
+        verify(outbox).enqueueDurableCacheAndSearchSync(prop1Id, true, 2L);
+        verify(outbox).enqueueDurableCacheAndSearchSync(prop2Id, true, 3L);
     }
 
     @Test
@@ -414,12 +416,22 @@ class CatalogueServiceFixesTest {
         consumer.deleteImagesConsumeEvent("unused-img", dupEventId.toString());
         verify(imageGateway, times(1)).deleteImageByPublicId("unused-img");
 
-        // Rejected stock reduction calls revertRejectedStockChange (B05)
+        // Rejected stock reduction calls revertRejectedStockChange ONLY for STOCK_CONFLICT: (B05)
         UUID roomId = UUID.randomUUID();
         String payload = "{\"roomId\":\"" + roomId + "\",\"noOfRooms\":4,\"roomVersion\":2}";
-        doThrow(new ConflictException("below reserved")).when(bookingGateway).changeAvailabilityStatus(any());
+        doThrow(new ConflictException("STOCK_CONFLICT: below reserved")).when(bookingGateway).changeAvailabilityStatus(any());
         consumer.changeAvailabilityStatusConsumeEvent(payload, UUID.randomUUID().toString());
-        verify(roomModifyService).revertRejectedStockChange(eq(roomId), eq(2L), contains("below reserved"));
+        verify(roomModifyService).revertRejectedStockChange(eq(roomId), eq(2L), contains("STOCK_CONFLICT:"));
+
+        // Unrelated 409 conflict must NOT revert stock (B05)
+        doThrow(new ConflictException("unrelated lock conflict")).when(bookingGateway).changeAvailabilityStatus(any());
+        assertThrows(ConflictException.class, () -> consumer.changeAvailabilityStatusConsumeEvent(payload, UUID.randomUUID().toString()));
+        verify(roomModifyService, times(1)).revertRejectedStockChange(any(), any(), any());
+
+        // invalidateRedis forwards x-aggregate-version header (C06)
+        UUID propId = UUID.randomUUID();
+        consumer.invalidateRedisConsumeEvent(propId + ":true", UUID.randomUUID().toString(), "9");
+        verify(redisService).deletePropertyById(propId, 9L);
     }
 
     @Test
@@ -476,21 +488,39 @@ class CatalogueServiceFixesTest {
         UUID hostId = UUID.randomUUID();
         PropertyEntity prop = PropertyEntity.builder().id(propId).hostId(hostId).build();
         RoomEntity before = RoomEntity.builder().id(roomId).property(prop).noOfRooms(10)
+                .confirmedStock(10).roomVersion(0L)
                 .activeStatusEnums(ActiveStatusEnums.ACTIVE).roomVerificationStatus(VerificationStatusEnums.VERIFIED).build();
-        RoomEntity after = RoomEntity.builder().id(roomId).property(prop).noOfRooms(8)
-                .activeStatusEnums(ActiveStatusEnums.ACTIVE).roomVerificationStatus(VerificationStatusEnums.VERIFIED).build();
-        when(roomRepo.findById(roomId)).thenReturn(Optional.of(before), Optional.of(after), Optional.of(after), Optional.of(after));
+        when(roomRepo.findByIdForUpdate(roomId)).thenReturn(Optional.of(before));
+        when(roomRepo.findById(roomId)).thenReturn(Optional.of(before));
+        when(propRepo.findByIdForUpdate(propId)).thenReturn(Optional.of(prop));
+        doAnswer(inv -> {
+            HashMap<String, Object> ctx = inv.getArgument(0);
+            before.setNoOfRooms((Integer) ctx.get("noOfRooms"));
+            return "ok";
+        }).when(basicStep).execute(any());
+
+        // 10 -> 5 -> 4 before replies: confirmedStock MUST stay 10! (B05)
+        service.modifyRoomBasicDetails(hostId, roomId, AddRoomBasicDetailsReqDTO.builder()
+                .roomDescription("Edit1").noOfRooms(5).noOfBedrooms(2).noOfBathrooms(2).build());
+        assertEquals(10, before.getConfirmedStock());
+        assertEquals(5, before.getRequestedStock());
+        assertEquals(1L, before.getPendingStockVersion());
 
         service.modifyRoomBasicDetails(hostId, roomId, AddRoomBasicDetailsReqDTO.builder()
-                .roomDescription("Updated").noOfRooms(8).noOfBedrooms(2).noOfBathrooms(2).build());
+                .roomDescription("Edit2").noOfRooms(4).noOfBedrooms(2).noOfBathrooms(2).build());
+        assertEquals(10, before.getConfirmedStock());
+        assertEquals(4, before.getRequestedStock());
+        assertEquals(2L, before.getPendingStockVersion());
 
-        ArgumentCaptor<BookingServiceKafkaEvent> eventCaptor = ArgumentCaptor.forClass(BookingServiceKafkaEvent.class);
-        verify(outbox).enqueueBookingEvent(eq(AddPropertyKafkaConfig.CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_TOPIC), eventCaptor.capture());
-        assertEquals(8, eventCaptor.getValue().getNoOfRooms());
-        assertEquals("PENDING", after.getStockSyncStatus());
+        // Stale rejection for v1 (5) is ignored; rejection for v2 (4) restores 10 (NEVER 5!) (B05)
+        service.revertRejectedStockChange(roomId, 1L, "STOCK_CONFLICT: stale");
+        assertEquals(4, before.getNoOfRooms());
+        service.revertRejectedStockChange(roomId, 2L, "STOCK_CONFLICT: sold out");
+        assertEquals(10, before.getNoOfRooms());
+        assertEquals("REJECTED", before.getStockSyncStatus());
 
         service.modifyRoomPrices(hostId, roomId, AddRoomPriceReqDTO.builder().pricePerNight(3000.0).build());
-        verify(outbox).enqueueDurableCacheAndSearchSync(eq(propId), eq(true), any());
+        verify(outbox, atLeastOnce()).enqueueDurableCacheAndSearchSync(eq(propId), eq(true), any());
     }
 
     @Test
@@ -677,5 +707,78 @@ class CatalogueServiceFixesTest {
         UUID missing = UUID.randomUUID();
         when(propRepo.findById(missing)).thenReturn(Optional.empty());
         assertThrows(NotFoundException.class, () -> service.getPropertyByIdForInterserviceCommunication(missing));
+    }
+
+    @Test
+    void mixedPriceDetailMappersExcludeZeroPriceRoomsAndTruncatedRegIsNotComplete() {
+        RoomEntity validRoom = RoomEntity.builder().id(UUID.randomUUID())
+                .activeStatusEnums(ActiveStatusEnums.ACTIVE).roomVerificationStatus(VerificationStatusEnums.VERIFIED)
+                .pricePerNight(2000.0).roomAmenities(List.of()).roomImagesURL(List.of()).build();
+        RoomEntity zeroRoom = RoomEntity.builder().id(UUID.randomUUID())
+                .activeStatusEnums(ActiveStatusEnums.ACTIVE).roomVerificationStatus(VerificationStatusEnums.VERIFIED)
+                .pricePerNight(0.0).roomAmenities(List.of()).roomImagesURL(List.of()).build();
+        PropertyEntity prop = PropertyEntity.builder().id(UUID.randomUUID())
+                .propertyStatus(ActiveStatusEnums.ACTIVE).propertyVerificationStatus(VerificationStatusEnums.VERIFIED)
+                .propertyAmenities(List.of()).propertyImagesURL(List.of())
+                .rooms(List.of(validRoom, zeroRoom)).build();
+
+        // C07: zero-price sibling excluded on BOTH RedisMapper and UserMapper detail paths
+        var redisDto = new com.airbnb.airbnb.Mappers.RedisMapper().toRedisPropertyDetailedDTO(prop);
+        assertEquals(1, redisDto.getRooms().size());
+        assertEquals(1, new UserMapper().toUserDetailedPropertyDTO(prop, "Host").getRooms().size());
+        assertEquals(1, new UserMapper().toUserDetailedPropertyDTO(redisDto, "Host").getRooms().size());
+
+        // C09: truncated registration missing terminal step IMAGES must NOT be COMPLETED
+        RegistrationStepStatusRepository stepRepo = mock(RegistrationStepStatusRepository.class);
+        RegistrationStepStatusService regService = new RegistrationStepStatusService(stepRepo);
+        UUID regId = UUID.randomUUID();
+        when(stepRepo.findByRegistrationId(regId)).thenReturn(List.of(
+                RegistrationStepStatusEntity.builder().registrationId(regId)
+                        .registrationType(RegistrationTypeEnums.PROPERTY)
+                        .registrationStep(RegistrationStepEnums.ADD_NEW_PROPERTY)
+                        .registrationStepStatusEnum(RegistrationStepStatusEnums.COMPLETED).build()));
+        assertEquals(RegistrationStatusEnums.NOT_COMPLETED, regService.getRegistrationStatusEnums(regId));
+        assertThrows(ConflictException.class, () -> regService.getNextRegistrationStep(regId));
+    }
+
+    @Test
+    void searchPropertyBatchesRedisAndDatabaseLookupsAndPreservesOrder() {
+        PropertyRepository propRepo = mock(PropertyRepository.class);
+        IRedisService redisService = mock(IRedisService.class);
+        ElasticSearchService esService = mock(ElasticSearchService.class);
+        PropertyReadService service = new PropertyReadService(propRepo, redisService,
+                new com.airbnb.airbnb.Mappers.HostMapper(), esService,
+                new UserMapper(), mock(IRegistrationStepStatusService.class),
+                mock(com.airbnb.airbnb.Producers.KafkaProducer.class),
+                new InterserviceMapper(), mock(AuthServiceGateway.class));
+
+        UUID id1 = UUID.randomUUID();
+        UUID id2 = UUID.randomUUID();
+        when(esService.searchProperty(any())).thenReturn(List.of(id1, id2));
+        when(redisService.getPropertiesByIds(List.of(id1, id2))).thenReturn(Map.of(
+                id2, com.airbnb.airbnb.DTO.RedisDTOS.RedisPropertyDetailedDTO.builder()
+                        .propertyId(id2).propertyName("Second")
+                        .propertyStatus(ActiveStatusEnums.ACTIVE)
+                        .propertyVerificationStatus(VerificationStatusEnums.VERIFIED)
+                        .rooms(List.of(com.airbnb.airbnb.DTO.RedisDTOS.RedisDetailedRoomDTO.builder()
+                                .activeStatusEnums(ActiveStatusEnums.ACTIVE)
+                                .roomVerificationStatus(VerificationStatusEnums.VERIFIED)
+                                .pricePerNight(1500.0).build()))
+                        .build()));
+        when(propRepo.findAllById(List.of(id1))).thenReturn(List.of(
+                PropertyEntity.builder().id(id1).propertyName("First")
+                        .propertyStatus(ActiveStatusEnums.ACTIVE)
+                        .propertyVerificationStatus(VerificationStatusEnums.VERIFIED)
+                        .rooms(List.of(RoomEntity.builder().activeStatusEnums(ActiveStatusEnums.ACTIVE)
+                                .roomVerificationStatus(VerificationStatusEnums.VERIFIED)
+                                .pricePerNight(1200.0).build()))
+                        .build()));
+
+        var results = service.searchProperty(com.airbnb.airbnb.DTO.SearchPropertyDTO.builder().build());
+        assertEquals(2, results.size());
+        assertEquals(id1, results.get(0).getPropertyId());
+        assertEquals(id2, results.get(1).getPropertyId());
+        verify(redisService, times(1)).getPropertiesByIds(anyList());
+        verify(propRepo, times(1)).findAllById(anyList());
     }
 }

@@ -25,18 +25,7 @@ public class PriceService implements IPriceService {
 
     @Override
     public PriceCalculationResDTO calculateBookingPrice(PriceCalculationReqDTO dto) {
-        if (dto == null || dto.getPropertyId() == null || dto.getRooms() == null || dto.getRooms().isEmpty()) {
-            throw new InvalidBookingException("propertyId and at least one room are required");
-        }
-        HashSet<UUID> requestedRoomIds = new HashSet<>();
-        for (RoomPriceCalculationReqDTO room : dto.getRooms()) {
-            if (room == null || room.getRoomId() == null) {
-                throw new InvalidBookingException("roomId is required");
-            }
-            if (!requestedRoomIds.add(room.getRoomId())) {
-                throw new InvalidBookingException("Duplicate roomId in price calculation request: " + room.getRoomId());
-            }
-        }
+        HashSet<UUID> requestedRoomIds = new HashSet<>(requestValidator.validatePriceStructure(dto));
         PropertyResDTO property = propertyService.findPropertyById(dto.getPropertyId());
         HashMap<UUID, RoomResDTO> validatedRoomsMap = propertyService.validateAndGetRequestedRooms(requestedRoomIds, property.getRooms());
         List<PriceDTO> priceDetails = new ArrayList<>();

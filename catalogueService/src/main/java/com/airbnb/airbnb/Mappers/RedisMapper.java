@@ -85,7 +85,9 @@ public class RedisMapper implements IRedisMapper {
         }
         List<RedisDetailedRoomDTO> rooms=new ArrayList<>();
         for(RoomEntity room:property.getRooms()){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
+            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
                 rooms.add(toRedisDetailedRoomDTO(room));
             }
         }

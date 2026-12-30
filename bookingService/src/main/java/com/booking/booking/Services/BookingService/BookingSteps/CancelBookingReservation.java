@@ -3,6 +3,8 @@ package com.booking.booking.Services.BookingService.BookingSteps;
 import com.booking.booking.Entities.BookingEntity;
 import com.booking.booking.Entities.BookingRoomsEntity;
 import com.booking.booking.Entities.InventoryRepairTaskEntity;
+import com.booking.booking.Entities.RoomAvailabilityEntity;
+import com.booking.booking.Entities.RoomInventoryTombstoneEntity;
 import com.booking.booking.Enums.BookingStatusEnums;
 import com.booking.booking.Enums.ContextEnums;
 import com.booking.booking.Enums.StayStatusEnums;
@@ -27,6 +29,7 @@ public class CancelBookingReservation implements IStep {
     private final AvailabilityRepo availabilityRepo;
     private final RoomInventoryTombstoneRepository tombstoneRepo;
     private final InventoryRepairTaskRepository repairTaskRepo;
+    private final RoomAvailabilityRepo roomAvailabilityRepo;
 
     @Override
     @Transactional
@@ -67,11 +70,18 @@ public class CancelBookingReservation implements IStep {
                         .build());
                 continue;
             }
-            if (tombstoneRepo.existsById(roomId)) {
+            boolean isDeleted = tombstoneRepo.findById(roomId)
+                    .map(RoomInventoryTombstoneEntity::isDeleted)
+                    .orElse(false);
+            if (isDeleted) {
                 log.info("Room {} is retired/tombstoned; skipping inventory release", roomId);
                 continue;
             }
-            int rowsUpdated = availabilityRepo.releaseReservation(roomId, checkInDate, checkOutDate, quantity);
+            Optional<RoomAvailabilityEntity> masterOpt = roomAvailabilityRepo.findByRoomIdForUpdate(roomId);
+            int rowsUpdated = masterOpt.isPresent()
+                    ? availabilityRepo.releaseReservationBounded(
+                            roomId, checkInDate, checkOutDate, quantity, masterOpt.get().getTotalNoOfRooms())
+                    : availabilityRepo.releaseReservation(roomId, checkInDate, checkOutDate, quantity);
             if (rowsUpdated != noOfNights) {
                 log.warn("Mismatch releasing inventory for roomId {} ({} to {}): expected {} updated {}",
                         roomId, checkInDate, checkOutDate, noOfNights, rowsUpdated);

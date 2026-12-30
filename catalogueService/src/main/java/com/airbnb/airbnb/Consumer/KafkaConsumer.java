@@ -178,9 +178,13 @@ public class KafkaConsumer {
             bookingServiceGateway.changeAvailabilityStatus(event);
             roomModifyService.confirmStockSynced(event.getRoomId(), event.getNoOfRooms(), event.getRoomVersion());
         } catch (ConflictException conflictEx) {
-            log.warn("BookingService rejected stock update for roomId={}: {}; compensating catalogueService",
-                    event.getRoomId(), conflictEx.getMessage());
-            roomModifyService.revertRejectedStockChange(event.getRoomId(), event.getRoomVersion(), conflictEx.getMessage());
+            if (conflictEx.getMessage() != null && conflictEx.getMessage().contains("STOCK_CONFLICT:")) {
+                log.warn("BookingService rejected stock update for roomId={}: {}; compensating catalogueService",
+                        event.getRoomId(), conflictEx.getMessage());
+                roomModifyService.revertRejectedStockChange(event.getRoomId(), event.getRoomVersion(), conflictEx.getMessage());
+            } else {
+                throw conflictEx;
+            }
         }
         markProcessed(eventId, AddPropertyKafkaConfig.CHANGE_AVAILABILITY_STATUS_FROM_AVAILABILITY_TOPIC);
     }
@@ -238,7 +242,8 @@ public class KafkaConsumer {
             containerFactory = "invalidateRedisKafkaListenerContainerFactory")
     public void invalidateRedisConsumeEvent(
             String payload,
-            @Header(name = "x-event-id", required = false) String eventIdHeader) {
+            @Header(name = "x-event-id", required = false) String eventIdHeader,
+            @Header(name = "x-aggregate-version", required = false) String aggregateVersionHeader) {
         UUID eventId = parseOptionalEventId(eventIdHeader);
         if (isAlreadyProcessed(eventId)) {
             log.info("Skipping duplicate invalidate-redis eventId={}", eventId);
@@ -250,10 +255,26 @@ public class KafkaConsumer {
         String[] parts = payload.split(":", 2);
         UUID propertyId = parseUuid(parts[0], "propertyId");
         boolean refreshFeed = parts.length > 1 && Boolean.parseBoolean(parts[1]);
-        redisService.deletePropertyById(propertyId);
+        Long aggregateVersion = parseOptionalLong(aggregateVersionHeader);
+        redisService.deletePropertyById(propertyId, aggregateVersion);
         if (refreshFeed) {
             redisService.invalidateFeed();
         }
         markProcessed(eventId, AddPropertyKafkaConfig.INVALIDATE_REDIS_TOPIC);
+    }
+
+    public void invalidateRedisConsumeEvent(String payload, String eventIdHeader) {
+        invalidateRedisConsumeEvent(payload, eventIdHeader, null);
+    }
+
+    private Long parseOptionalLong(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

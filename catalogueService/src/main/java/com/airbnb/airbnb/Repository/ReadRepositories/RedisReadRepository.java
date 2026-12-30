@@ -47,6 +47,44 @@ public class RedisReadRepository implements IRedisReadRepository {
     }
 
     @Override
+    public java.util.Map<UUID, RedisPropertyDetailedDTO> findPropertiesByIds(List<UUID> propertyIds) {
+        java.util.Map<UUID, RedisPropertyDetailedDTO> result = new java.util.HashMap<>();
+        if (propertyIds == null || propertyIds.isEmpty()) {
+            return result;
+        }
+        List<String> keys = propertyIds.stream()
+                .map(id -> RedisWriteRepository.redisPropertyKey + id)
+                .toList();
+        List<String> values;
+        try {
+            values = redisTemplate.opsForValue().multiGet(keys);
+        } catch (Exception e) {
+            log.warn("Redis multiGet failed for {} keys: {}", keys.size(), e.getMessage());
+            return result;
+        }
+        if (values == null) {
+            return result;
+        }
+        for (int i = 0; i < propertyIds.size() && i < values.size(); i++) {
+            String raw = values.get(i);
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            UUID id = propertyIds.get(i);
+            try {
+                result.put(id, objectMapper.readValue(raw, RedisPropertyDetailedDTO.class));
+            } catch (Exception e) {
+                log.warn("Corrupt Redis payload for property {}; evicting", id);
+                try {
+                    redisTemplate.delete(keys.get(i));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return result;
+    }
+
+    @Override
     public List<RedisFeedDTO> getFeed() {
         String res;
         try {

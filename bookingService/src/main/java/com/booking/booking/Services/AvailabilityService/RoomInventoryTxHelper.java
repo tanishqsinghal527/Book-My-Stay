@@ -1,12 +1,9 @@
 package com.booking.booking.Services.AvailabilityService;
 
-import com.booking.booking.Entities.AvailabilityEntity;
-import com.booking.booking.Entities.RoomAvailabilityEntity;
 import com.booking.booking.Enums.ActiveStatusEnums;
 import com.booking.booking.Repositories.AvailabilityRepo;
 import com.booking.booking.Repositories.RoomAvailabilityRepo;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,41 +18,37 @@ public class RoomInventoryTxHelper {
     private final RoomAvailabilityRepo roomAvailabilityRepo;
     private final AvailabilityRepo availabilityRepo;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean tryCreateMasterInventory(UUID roomId, int totalNoOfRooms, ActiveStatusEnums status) {
-        try {
-            RoomAvailabilityEntity entity = RoomAvailabilityEntity.builder()
-                    .roomId(roomId)
-                    .totalNoOfRooms(totalNoOfRooms)
-                    .activeStatus(status)
-                    .build();
-            roomAvailabilityRepo.saveAndFlush(entity);
-            return true;
-        } catch (DataIntegrityViolationException ex) {
-            String msg = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage().toLowerCase() : "";
-            if (msg.contains("duplicate") || msg.contains("unique") || msg.contains("uk_available_rooms_room_id")) {
-                return false;
-            }
-            throw ex;
-        }
+    /**
+     * Atomically upserts the master inventory record inside the caller's transaction
+     * using ON DUPLICATE KEY UPDATE (acquires immediate X-lock, preventing InnoDB S->X deadlocks).
+     * Callers compare the returned entity's id against candidateId to detect creation regardless of
+     * JDBC useAffectedRows setting (B08, B09).
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void ensureMasterInventory(UUID candidateId, UUID roomId, int totalNoOfRooms, ActiveStatusEnums status, long version) {
+        roomAvailabilityRepo.insertIgnoreMaster(
+                candidateId, roomId, totalNoOfRooms, status.name(), version);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED)
+    public boolean tryCreateMasterInventory(UUID roomId, int totalNoOfRooms, ActiveStatusEnums status, long version) {
+        UUID candidateId = UUID.randomUUID();
+        ensureMasterInventory(candidateId, roomId, totalNoOfRooms, status, version);
+        return roomAvailabilityRepo.findByRoomIdForUpdate(roomId)
+                .map(e -> candidateId.equals(e.getId()))
+                .orElse(false);
+    }
+
+    /**
+     * Seeds every missing calendar night inside the caller's transaction using INSERT IGNORE
+     * so master creation, version update, calendar seeding, and event receipt commit atomically (B09).
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
     public void seedInitialCalendar(UUID roomId, int totalNoOfRooms, int daysAhead) {
         LocalDate today = LocalDate.now();
         for (int i = 0; i <= daysAhead; i++) {
             LocalDate date = today.plusDays(i);
-            if (availabilityRepo.findByRoomIdAndDate(roomId, date) == null) {
-                try {
-                    availabilityRepo.saveAndFlush(AvailabilityEntity.builder()
-                            .roomId(roomId)
-                            .date(date)
-                            .noOfRoomsLeft(totalNoOfRooms)
-                            .build());
-                } catch (DataIntegrityViolationException ignored) {
-                    // Concurrent creation for same (roomId, date) — keep existing row
-                }
-            }
+            availabilityRepo.insertMissingDateIgnore(UUID.randomUUID(), roomId, date, totalNoOfRooms);
         }
     }
 }

@@ -73,17 +73,17 @@ public class ActiveStatusService implements IActiveStatusService {
     @Transactional
     @Override
     public String changeRoomActiveStatusByRoomId(UUID hostId, UUID roomId, ActiveStatusEnums status) {
-        RoomEntity room = roomRepository.findById(roomId)
+        // Project only parent ID first so we never load a stale eager parent before locking it (C08)
+        UUID propertyId = roomRepository.findPropertyIdByRoomId(roomId)
                 .orElseThrow(() -> new NotFoundException("room with id: " + roomId + " not found"));
-        UUID propertyId = room.getProperty().getId();
         // Lock parent Property first to match updatePropertyStatus lock order (C08)
         PropertyEntity property = propertyRepository.findByIdForUpdate(propertyId)
                 .orElseThrow(() -> new NotFoundException("Property with id: " + propertyId + " not found"));
         if (!property.getHostId().equals(hostId)) {
             throw new AccessDeniedException("You are not authorise to access this room");
         }
-        // Re-read room after locking parent
-        room = roomRepository.findById(roomId)
+        // Load fresh locked room after parent lock (C01, C08)
+        RoomEntity room = roomRepository.findByIdForUpdate(roomId)
                 .orElseThrow(() -> new NotFoundException("room with id: " + roomId + " not found"));
         if (room.getActiveStatusEnums() == status) {
             return "room is already " + status;

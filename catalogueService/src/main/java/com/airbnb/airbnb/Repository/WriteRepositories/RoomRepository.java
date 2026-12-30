@@ -19,6 +19,13 @@ public interface RoomRepository extends JpaRepository<RoomEntity, UUID> {
     @Query("UPDATE RoomEntity r SET r.activeStatusEnums = com.airbnb.airbnb.Enums.ActiveStatusEnums.INACTIVE WHERE r.property.id = :propertyId")
     int updateRoomStatusToInactiveByPropertyId(@Param("propertyId") UUID propertyId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM RoomEntity r WHERE r.id = :roomId")
+    Optional<RoomEntity> findByIdForUpdate(@Param("roomId") UUID roomId);
+
+    @Query("SELECT r.property.id FROM RoomEntity r WHERE r.id = :roomId")
+    Optional<UUID> findPropertyIdByRoomId(@Param("roomId") UUID roomId);
+
     @Query("SELECT r.id FROM RoomEntity r WHERE r.property.id = :propertyId")
     List<UUID> getRoomIdByPropertyId(@Param("propertyId") UUID propertyId);
 

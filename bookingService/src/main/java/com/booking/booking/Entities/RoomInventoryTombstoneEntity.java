@@ -24,6 +24,10 @@ public class RoomInventoryTombstoneEntity {
     @Column(nullable = false)
     private long lastVersion;
 
+    @Builder.Default
     @Column(nullable = false)
+    private boolean deleted = true;
+
+    @Column
     private Instant deletedAt;
 }

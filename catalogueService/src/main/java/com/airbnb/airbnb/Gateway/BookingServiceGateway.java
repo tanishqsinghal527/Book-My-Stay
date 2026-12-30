@@ -47,6 +47,10 @@ public class BookingServiceGateway implements IBookingServiceGateway {
                 throw new com.airbnb.airbnb.Exceptions.Exception.ConflictException(
                         "BookingService conflict during " + operation + ": " + errorBody);
             }
+            if (status == 404) {
+                throw new com.airbnb.airbnb.Exceptions.Exception.NotFoundException(
+                        "BookingService resource missing during " + operation + ": " + errorBody);
+            }
             if (status >= 400 && status < 500 && status != 408 && status != 429) {
                 throw new NonRetryableEventException("BookingService rejected " + operation + " (HTTP " + status + "): " + errorBody);
             }

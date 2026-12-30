@@ -6,6 +6,7 @@ import jakarta.persistence.Table;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -36,7 +37,13 @@ public class PaymentAttemptEntity extends BaseEntity {
     private String currency;
 
     @Column(nullable = false, length = 40)
-    private String status; // CREATED, PAID, FAILED, REQUIRES_RECONCILIATION
+    private String status; // CREATING, CREATED, PAID, FAILED, REQUIRES_RECONCILIATION
+
+    @Column(name = "claim_token")
+    private UUID claimToken;
+
+    @Column(name = "locked_at")
+    private Instant lockedAt;
 
     @Column(length = 500)
     private String lastError;

@@ -33,6 +33,14 @@ public class HostRoomDetailedDashboardResDTO {
 
     private int noOfRooms; //Stock
 
+    private Integer confirmedStock;
+
+    private Integer requestedStock;
+
+    private String stockSyncStatus;
+
+    private String lastStockError;
+
     private double pricePerNight;
 
     private String roomThumbnailImage;

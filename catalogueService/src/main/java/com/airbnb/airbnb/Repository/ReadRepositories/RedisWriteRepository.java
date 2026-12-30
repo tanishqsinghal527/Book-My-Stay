@@ -47,6 +47,17 @@ public class RedisWriteRepository implements IRedisWriteRepository {
             "return 1",
             Long.class);
 
+    // Atomic delete + high-water mark retention so paused older writers cannot undo invalidation (C06)
+    private static final DefaultRedisScript<Long> DELETE_WITH_TOMBSTONE_SCRIPT = new DefaultRedisScript<>(
+            "local deleted = redis.call('DEL', KEYS[1]) " +
+            "if ARGV[1] ~= '' then " +
+            "  local cur = tonumber(redis.call('GET', KEYS[2]) or '-1') " +
+            "  local inc = tonumber(ARGV[1]) " +
+            "  if inc > cur then redis.call('SET', KEYS[2], tostring(inc)) end " +
+            "end " +
+            "return deleted",
+            Long.class);
+
     @Value("${redis.property.ttl.seconds:3600}")
     private long propertyTtlSeconds;
 
@@ -110,8 +121,17 @@ public class RedisWriteRepository implements IRedisWriteRepository {
 
     @Override
     public boolean deletePropertyById(UUID propertyId) {
+        return deletePropertyById(propertyId, null);
+    }
+
+    @Override
+    public boolean deletePropertyById(UUID propertyId, Long aggregateVersion) {
         try {
-            return Boolean.TRUE.equals(redisTemplate.delete(redisPropertyKey + propertyId));
+            Long deleted = redisTemplate.execute(
+                    DELETE_WITH_TOMBSTONE_SCRIPT,
+                    List.of(redisPropertyKey + propertyId, redisPropertyVersionKey + propertyId),
+                    aggregateVersion != null ? String.valueOf(aggregateVersion) : "");
+            return deleted != null && deleted > 0;
         } catch (Exception e) {
             throw new DownstreamServiceException("Failed to delete property " + propertyId + " from Redis", e);
         }

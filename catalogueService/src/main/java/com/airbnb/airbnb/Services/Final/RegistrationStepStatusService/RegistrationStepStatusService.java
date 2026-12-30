@@ -73,12 +73,28 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
         if (!notStartedSteps.isEmpty()) {
             return notStartedSteps.get(0).getRegistrationStep();
         }
+        // Check that all configured steps (including terminal step) actually exist before reporting complete (C09)
+        RegistrationTypeEnums type = steps.get(0).getRegistrationType();
+        Map<RegistrationStepEnums, Integer> orderMap =
+                type == RegistrationTypeEnums.ROOM ? ROOM_STEP_ORDER : PROPERTY_STEP_ORDER;
+        java.util.Set<RegistrationStepEnums> completed = steps.stream()
+                .filter(s -> s.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.COMPLETED)
+                .map(RegistrationStepStatusEntity::getRegistrationStep)
+                .collect(java.util.stream.Collectors.toSet());
+        if (!completed.containsAll(orderMap.keySet())) {
+            throw new ConflictException("Registration " + registrationId + " is incomplete or missing required steps");
+        }
         return RegistrationStepEnums.ALL_STEPS_COMPLETED;
     }
 
     private RegistrationStatusEnums resolveStatusFromSteps(List<RegistrationStepStatusEntity> steps) {
         boolean hasIncomplete = false;
+        java.util.Set<RegistrationStepEnums> completedSteps = new java.util.HashSet<>();
+        RegistrationTypeEnums type = null;
         for (RegistrationStepStatusEntity entity : steps) {
+            if (type == null) {
+                type = entity.getRegistrationType();
+            }
             // Strict precedence: CANCELLED overrides any IN_PROGRESS/NOT_STARTED/COMPLETED rows (C09)
             if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.CANCELLED) {
                 return RegistrationStatusEnums.CANCELLED;
@@ -86,9 +102,21 @@ public class RegistrationStepStatusService implements IRegistrationStepStatusSer
             if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.IN_PROGRESS
                     || entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.NOT_STARTED) {
                 hasIncomplete = true;
+            } else if (entity.getRegistrationStepStatusEnum() == RegistrationStepStatusEnums.COMPLETED) {
+                completedSteps.add(entity.getRegistrationStep());
             }
         }
-        return hasIncomplete ? RegistrationStatusEnums.NOT_COMPLETED : RegistrationStatusEnums.COMPLETED;
+        if (hasIncomplete) {
+            return RegistrationStatusEnums.NOT_COMPLETED;
+        }
+        // Require the full configured step set (including terminal step) before reporting COMPLETED (C09)
+        java.util.Set<RegistrationStepEnums> requiredSteps = type == RegistrationTypeEnums.ROOM
+                ? ROOM_STEP_ORDER.keySet()
+                : PROPERTY_STEP_ORDER.keySet();
+        if (!completedSteps.containsAll(requiredSteps)) {
+            return RegistrationStatusEnums.NOT_COMPLETED;
+        }
+        return RegistrationStatusEnums.COMPLETED;
     }
 
     @Override

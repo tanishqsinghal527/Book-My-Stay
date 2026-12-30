@@ -23,10 +23,14 @@ import com.booking.booking.Util.IPriceUtil;
 import com.booking.booking.Util.PriceUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -55,50 +59,33 @@ public class BookingService implements IBookingService {
     private final BookingRequestValidator requestValidator;
     private final BookingRepo bookingRepo;
     private final BookingRoomsRepo bookingRoomsRepo;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
-    @Transactional
     public ReserveResDTO createBooking(UUID guestId, ReserveReqDTO dto) {
         return createBooking(guestId, dto, null);
     }
 
     @Override
-    @Transactional
     public ReserveResDTO createBooking(UUID guestId, ReserveReqDTO dto, String idempotencyKey) {
-        if (dto == null || dto.getPropertyId() == null || dto.getRooms() == null || dto.getRooms().isEmpty()) {
-            throw new InvalidBookingException("propertyId and at least one room are required");
-        }
-        String normalizedKey = (idempotencyKey != null && !idempotencyKey.isBlank()) ? idempotencyKey.trim() : null;
+        // Validate idempotency key and full structure BEFORE hashing or remote Catalogue calls (B07, B12)
+        String normalizedKey = requestValidator.normalizeAndValidateIdempotencyKey(idempotencyKey);
+        HashSet<UUID> requestedRoomIds = new HashSet<>(requestValidator.validateCreateStructure(dto));
         String fingerprint = normalizedKey != null ? computeFingerprint(dto) : null;
 
-        // Replay protection for retried create requests (B07)
         if (normalizedKey != null) {
             Optional<BookingEntity> existingOpt = bookingRepo.findByGuestIdAndIdempotencyKey(guestId, normalizedKey);
             if (existingOpt.isPresent()) {
-                BookingEntity existing = existingOpt.get();
-                if (!Objects.equals(existing.getRequestFingerprint(), fingerprint)) {
-                    throw new IllegalStateException("Idempotency key already used with a different booking request");
-                }
-                return rebuildResponse(existing);
+                return verifyAndReplay(existingOpt.get(), fingerprint);
             }
         }
 
+        // Fetch and validate property & rooms before opening DB write lock
         PropertyResDTO property = propertyService.findPropertyById(dto.getPropertyId());
         if (dto.getHostId() != null && property.getHostId() != null && !property.getHostId().equals(dto.getHostId())) {
             throw new InvalidBookingException("Provided hostId does not match the property's owner");
         }
-
-        HashSet<UUID> requestedRoomIds = new HashSet<>();
-        for (ReserveRoomReqDTO room : dto.getRooms()) {
-            if (room == null || room.getRoomId() == null) {
-                throw new InvalidBookingException("roomId is required");
-            }
-            if (!requestedRoomIds.add(room.getRoomId())) {
-                throw new InvalidBookingException("Duplicate roomId in booking request: " + room.getRoomId());
-            }
-        }
         HashMap<UUID, RoomResDTO> requestedRooms = propertyService.validateAndGetRequestedRooms(requestedRoomIds, property.getRooms());
-
         LocalDate today = LocalDate.now();
         for (ReserveRoomReqDTO roomReq : dto.getRooms()) {
             RoomResDTO room = requestedRooms.get(roomReq.getRoomId());
@@ -107,23 +94,39 @@ public class BookingService implements IBookingService {
                     roomReq.getNoOfAdults(), roomReq.getNoOfChildren(), roomReq.getNoOfInfants(), room, today);
         }
 
-        // Reserve in deterministic roomId order to prevent deadlocks
-        List<ReserveRoomReqDTO> sortedRooms = new ArrayList<>(dto.getRooms());
-        sortedRooms.sort(Comparator.comparing(ReserveRoomReqDTO::getRoomId));
-        for (ReserveRoomReqDTO room : sortedRooms) {
-            HashMap<ContextEnums, Object> context = new HashMap<>();
-            context.put(ContextEnums.roomId, room.getRoomId());
-            context.put(ContextEnums.checkInDate, room.getCheckInDate());
-            context.put(ContextEnums.checkOutDate, room.getCheckOutDate());
-            context.put(ContextEnums.noOfRooms, room.getNoOfRooms());
-            IStep step1 = stepMap.get(BookingStepEnum.CheckAvailabilityAndReserveStep);
-            boolean isReserved = step1.execute(context);
-            if (!isReserved) {
-                throw new InvalidBookingException("Insufficient availability for room " + room.getRoomId()
-                        + " between " + room.getCheckInDate() + " and " + room.getCheckOutDate());
+        try {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            return tx.execute(status -> executeCreateBookingTx(guestId, dto, normalizedKey, fingerprint, property, requestedRooms));
+        } catch (DataIntegrityViolationException dup) {
+            if (normalizedKey == null) {
+                throw dup;
             }
+            // Recover concurrent keyed retry in a brand-new clean transaction (B07)
+            TransactionTemplate fresh = new TransactionTemplate(transactionManager);
+            fresh.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            BookingEntity winner = fresh.execute(s -> bookingRepo.findByGuestIdAndIdempotencyKey(guestId, normalizedKey).orElse(null));
+            if (winner != null) {
+                return verifyAndReplay(winner, fingerprint);
+            }
+            throw dup;
         }
+    }
 
+    private ReserveResDTO verifyAndReplay(BookingEntity existing, String fingerprint) {
+        if (!Objects.equals(existing.getRequestFingerprint(), fingerprint)) {
+            throw new IllegalStateException("Idempotency key already used with a different booking request");
+        }
+        return rebuildResponse(existing);
+    }
+
+    private ReserveResDTO executeCreateBookingTx(
+            UUID guestId,
+            ReserveReqDTO dto,
+            String normalizedKey,
+            String fingerprint,
+            PropertyResDTO property,
+            HashMap<UUID, RoomResDTO> requestedRooms) {
+        // Compute pricing before writing rows
         HashMap<UUID, PriceDTO> priceMap = new HashMap<>();
         BigDecimal totalAccommodationCost = BigDecimal.ZERO;
         BigDecimal totalGstAmount = BigDecimal.ZERO;
@@ -144,6 +147,7 @@ public class BookingService implements IBookingService {
                 totalGstAmount.setScale(2, RoundingMode.HALF_UP).doubleValue());
         double convenienceFee = priceUtil.getConvenienceFee();
 
+        // Claim booking row (and unique guest_id + idempotency_key) BEFORE decrementing inventory (B07)
         HashMap<ContextEnums, Object> context = new HashMap<>();
         dto.setHostId(property.getHostId());
         CreateBookingContextDTO contextDTO = contextMapper.toCreateBookingContextDTO(dto, totalNumberOfRooms, totalPayableAmount, convenienceFee, guestId);
@@ -152,14 +156,30 @@ public class BookingService implements IBookingService {
         step2.execute(context);
 
         UUID bookingId = (UUID) context.get(ContextEnums.bookingId);
-        // Persist UTC hold expiry and idempotency metadata atomically with reservation (B01, B07)
         Instant reservedUntil = Instant.now().plus(HOLD_DURATION);
-        bookingRepo.findById(bookingId).ifPresent(b -> {
-            b.setReservedUntil(reservedUntil);
-            b.setIdempotencyKey(normalizedKey);
-            b.setRequestFingerprint(fingerprint);
-            bookingRepo.save(b);
-        });
+        BookingEntity booking = bookingRepo.findById(bookingId)
+                .orElseThrow(() -> new IllegalStateException("Newly created booking missing: " + bookingId));
+        booking.setReservedUntil(reservedUntil);
+        booking.setIdempotencyKey(normalizedKey);
+        booking.setRequestFingerprint(fingerprint);
+        bookingRepo.saveAndFlush(booking);
+
+        // Reserve inventory in deterministic roomId order to prevent deadlocks (B10)
+        List<ReserveRoomReqDTO> sortedRooms = new ArrayList<>(dto.getRooms());
+        sortedRooms.sort(Comparator.comparing(ReserveRoomReqDTO::getRoomId));
+        for (ReserveRoomReqDTO room : sortedRooms) {
+            HashMap<ContextEnums, Object> reserveCtx = new HashMap<>();
+            reserveCtx.put(ContextEnums.roomId, room.getRoomId());
+            reserveCtx.put(ContextEnums.checkInDate, room.getCheckInDate());
+            reserveCtx.put(ContextEnums.checkOutDate, room.getCheckOutDate());
+            reserveCtx.put(ContextEnums.noOfRooms, room.getNoOfRooms());
+            IStep step1 = stepMap.get(BookingStepEnum.CheckAvailabilityAndReserveStep);
+            boolean isReserved = step1.execute(reserveCtx);
+            if (!isReserved) {
+                throw new InvalidBookingException("Insufficient availability for room " + room.getRoomId()
+                        + " between " + room.getCheckInDate() + " and " + room.getCheckOutDate());
+            }
+        }
 
         List<CreateBookingRoomContextDTO> rooms = getBookingRoomContextDTO(dto.getRooms(), priceMap, requestedRooms, property, bookingId);
         context.put(ContextEnums.createBookingRoomContextDTO, rooms);
@@ -167,7 +187,7 @@ public class BookingService implements IBookingService {
         IStep step3 = stepMap.get(BookingStepEnum.CreateBookingRoomStep);
         step3.execute(context);
 
-        // Persist exact BigDecimal line amounts for consistent refund/reporting reconciliation (B15)
+        // Persist exact BigDecimal line amounts for consistent replay/history/refund reconciliation (B15)
         List<BookingRoomsEntity> savedRooms = bookingRoomsRepo.findByBookingId(bookingId);
         for (BookingRoomsEntity savedRoom : savedRooms) {
             PriceDTO p = priceMap.get(savedRoom.getRoomId());
@@ -194,11 +214,28 @@ public class BookingService implements IBookingService {
         List<com.booking.booking.DTO.ReserveResDTO.ReserveRoomResDTO> roomRes = new ArrayList<>();
         for (BookingRoomsEntity line : lines) {
             long nights = ChronoUnit.DAYS.between(line.getCheckInDate(), line.getCheckOutDate());
-            PriceDTO p = priceService.makePriceDTO(line.getRoomId(), line.getRoomType(),
-                    line.getNoOfRooms(), line.getPricePerNight(), nights);
-            prices.add(p);
-            totalAcc = totalAcc.add(BigDecimal.valueOf(p.getAccommodationCost()));
-            totalGst = totalGst.add(BigDecimal.valueOf(p.getGstAmount()));
+            BigDecimal acc = line.getLineAccommodationAmount() != null
+                    ? line.getLineAccommodationAmount().setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.valueOf(priceUtil.calculateAccommodationCost(line.getNoOfRooms(), line.getPricePerNight(), nights));
+            BigDecimal gst = line.getLineGstAmount() != null
+                    ? line.getLineGstAmount().setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.valueOf(priceUtil.calculateGstAmountUsingCustomGst(acc.doubleValue(), line.getGst()));
+            BigDecimal lineTotal = line.getLineTotalAmount() != null
+                    ? line.getLineTotalAmount().setScale(2, RoundingMode.HALF_UP)
+                    : acc.add(gst).setScale(2, RoundingMode.HALF_UP);
+            prices.add(PriceDTO.builder()
+                    .roomId(line.getRoomId())
+                    .roomType(line.getRoomType())
+                    .noOfRooms(line.getNoOfRooms())
+                    .totalNights(nights)
+                    .pricePerNight(line.getPricePerNight())
+                    .accommodationCost(acc.doubleValue())
+                    .gstPercentage(line.getGst())
+                    .gstAmount(gst.doubleValue())
+                    .roomTotalAmount(lineTotal.doubleValue())
+                    .build());
+            totalAcc = totalAcc.add(acc);
+            totalGst = totalGst.add(gst);
             roomRes.add(com.booking.booking.DTO.ReserveResDTO.ReserveRoomResDTO.builder()
                     .roomId(line.getRoomId())
                     .roomType(line.getRoomType())
@@ -225,12 +262,17 @@ public class BookingService implements IBookingService {
                 .build();
     }
 
-    private String computeFingerprint(ReserveReqDTO dto) {
+    private String safe(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    String computeFingerprint(ReserveReqDTO dto) {
         try {
             StringBuilder sb = new StringBuilder();
-            sb.append(dto.getPropertyId()).append('|');
+            sb.append(dto.getPropertyId()).append('|')
+                    .append(dto.getHostId() != null ? dto.getHostId() : "").append('|');
             List<ReserveRoomReqDTO> sorted = new ArrayList<>(dto.getRooms());
-            sorted.sort(Comparator.comparing(r -> r.getRoomId() != null ? r.getRoomId().toString() : ""));
+            sorted.sort(Comparator.comparing(r -> r.getRoomId().toString()));
             for (ReserveRoomReqDTO r : sorted) {
                 sb.append(r.getRoomId()).append(':')
                         .append(r.getCheckInDate()).append(':')
@@ -238,7 +280,10 @@ public class BookingService implements IBookingService {
                         .append(r.getNoOfRooms()).append(':')
                         .append(r.getNoOfAdults()).append(':')
                         .append(r.getNoOfChildren()).append(':')
-                        .append(r.getNoOfInfants()).append(';');
+                        .append(r.getNoOfInfants()).append(':')
+                        .append(safe(r.getGuestName())).append(':')
+                        .append(safe(r.getGuestContactNumber())).append(':')
+                        .append(safe(r.getGuestEmail()).toLowerCase(Locale.ROOT)).append(';');
             }
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(sb.toString().getBytes(StandardCharsets.UTF_8));

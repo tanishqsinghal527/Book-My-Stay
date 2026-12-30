@@ -3,6 +3,8 @@ package com.booking.booking.Services.BookingService;
 import com.booking.booking.Entities.BookingEntity;
 import com.booking.booking.Entities.BookingRoomsEntity;
 import com.booking.booking.Entities.InventoryRepairTaskEntity;
+import com.booking.booking.Entities.RoomAvailabilityEntity;
+import com.booking.booking.Entities.RoomInventoryTombstoneEntity;
 import com.booking.booking.Enums.StayStatusEnums;
 import com.booking.booking.Exceptions.AccessDeniedException;
 import com.booking.booking.Exceptions.InvalidBookingException;
@@ -32,6 +34,7 @@ public class BookingModifyingService implements IBookingModifyService {
     private final RefundService refundService;
     private final RoomInventoryTombstoneRepository tombstoneRepo;
     private final InventoryRepairTaskRepository repairTaskRepo;
+    private final RoomAvailabilityRepo roomAvailabilityRepo;
 
     @Override
     @Transactional
@@ -140,6 +143,9 @@ public class BookingModifyingService implements IBookingModifyService {
         }
 
         // Release inventory unless room is retired/tombstoned; record repair task on mismatch (B11)
+        boolean isDeleted = tombstoneRepo.findById(bookingRooms.getRoomId())
+                .map(RoomInventoryTombstoneEntity::isDeleted)
+                .orElse(false);
         if (noOfRooms <= 0 || totalNights <= 0) {
             repairTaskRepo.save(InventoryRepairTaskEntity.builder()
                     .bookingId(bookingRooms.getBookingId())
@@ -151,9 +157,14 @@ public class BookingModifyingService implements IBookingModifyService {
                     .quantity(noOfRooms)
                     .reason("Corrupt booking quantity or date range during cancellation")
                     .build());
-        } else if (!tombstoneRepo.existsById(bookingRooms.getRoomId())) {
-            int updated = availabilityRepo.releaseReservation(
-                    bookingRooms.getRoomId(), bookingRooms.getCheckInDate(), bookingRooms.getCheckOutDate(), noOfRooms);
+        } else if (!isDeleted) {
+            Optional<RoomAvailabilityEntity> masterOpt = roomAvailabilityRepo.findByRoomIdForUpdate(bookingRooms.getRoomId());
+            int updated = masterOpt.isPresent()
+                    ? availabilityRepo.releaseReservationBounded(
+                            bookingRooms.getRoomId(), bookingRooms.getCheckInDate(), bookingRooms.getCheckOutDate(),
+                            noOfRooms, masterOpt.get().getTotalNoOfRooms())
+                    : availabilityRepo.releaseReservation(
+                            bookingRooms.getRoomId(), bookingRooms.getCheckInDate(), bookingRooms.getCheckOutDate(), noOfRooms);
             if (updated != totalNights) {
                 repairTaskRepo.save(InventoryRepairTaskEntity.builder()
                         .bookingId(bookingRooms.getBookingId())
@@ -174,18 +185,20 @@ public class BookingModifyingService implements IBookingModifyService {
     @Override
     @Transactional
     public void cancelBookingByRoomId(UUID roomId) {
-        List<BookingRoomsEntity> upcoming = bookingRoomsRepo.findUpcomingBookingByRoomId(roomId);
-        // Lock parent bookings in deterministic UUID order to prevent races with guest cancel / check-in (B04)
-        Set<UUID> bookingIds = new TreeSet<>();
-        for (BookingRoomsEntity br : upcoming) {
-            bookingIds.add(br.getBookingId());
+        // Select scalar IDs first so stale managed entities cannot survive concurrent check-in/cancel (B04)
+        List<UUID> bookingIds = bookingRoomsRepo.findUpcomingBookingIdsByRoomId(roomId);
+        if (bookingIds.isEmpty()) {
+            return;
         }
-        for (UUID bookingId : bookingIds) {
+        // Lock room master first to match PaymentService lock order (B03, B04)
+        roomAvailabilityRepo.findByRoomIdForUpdate(roomId);
+        Set<UUID> sortedIds = new TreeSet<>(bookingIds);
+        for (UUID bookingId : sortedIds) {
             BookingEntity booking = bookingRepo.findByIdForUpdate(bookingId).orElse(null);
             if (booking == null) {
                 continue;
             }
-            BookingRoomsEntity reloaded = bookingRoomsRepo.findByBookingIdAndRoomId(bookingId, roomId).orElse(null);
+            BookingRoomsEntity reloaded = bookingRoomsRepo.findByBookingIdAndRoomIdForUpdate(bookingId, roomId).orElse(null);
             if (reloaded != null && reloaded.getStayStatus() == StayStatusEnums.UPCOMING) {
                 cancelRoom(booking, reloaded);
             }

@@ -26,8 +26,15 @@ public interface BookingRoomsRepo extends JpaRepository<BookingRoomsEntity, UUID
     @Query("SELECT b FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = com.booking.booking.Enums.StayStatusEnums.UPCOMING")
     List<BookingRoomsEntity> findUpcomingBookingByRoomId(@Param("roomId") UUID roomId);
 
+    @Query("SELECT DISTINCT b.bookingId FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = com.booking.booking.Enums.StayStatusEnums.UPCOMING ORDER BY b.bookingId ASC")
+    List<UUID> findUpcomingBookingIdsByRoomId(@Param("roomId") UUID roomId);
+
     @Query("SELECT DISTINCT b.bookingId FROM BookingRoomsEntity b WHERE b.roomId = :roomId AND b.stayStatus = com.booking.booking.Enums.StayStatusEnums.RESERVED ORDER BY b.bookingId ASC")
     List<UUID> findReservedBookingIdsByRoomId(@Param("roomId") UUID roomId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM BookingRoomsEntity b WHERE b.bookingId = :bookingId AND b.roomId = :roomId")
+    Optional<BookingRoomsEntity> findByBookingIdAndRoomIdForUpdate(@Param("bookingId") UUID bookingId, @Param("roomId") UUID roomId);
 
     Optional<BookingRoomsEntity> findByBookingIdAndRoomId(UUID bookingId, UUID roomId);
 }

@@ -12,6 +12,10 @@ public interface IRedisWriteRepository {
 
     public boolean deletePropertyById(UUID propertyId);
 
+    default boolean deletePropertyById(UUID propertyId, Long aggregateVersion) {
+        return deletePropertyById(propertyId);
+    }
+
     public void saveFeed(List<RedisFeedDTO> feed);
 
     public void invalidateFeed();

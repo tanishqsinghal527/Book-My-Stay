@@ -8,45 +8,62 @@ import java.math.RoundingMode;
 @Service
 public class PriceUtil implements IPriceUtil {
 
-    private final static double gst1 = 5;
-    private final static double gst2 = 18;
-    public final static double convenienceFee = 99;
+    private static final BigDecimal GST_LOW = BigDecimal.valueOf(5);
+    private static final BigDecimal GST_HIGH = BigDecimal.valueOf(18);
+    private static final BigDecimal GST_THRESHOLD = BigDecimal.valueOf(7500);
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+    private static final BigDecimal CONVENIENCE_FEE = BigDecimal.valueOf(99);
+    public static final double convenienceFee = 99;
 
-    private double round2(double value) {
-        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    public BigDecimal round2Decimal(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    public BigDecimal calculateAccommodationDecimal(int noOfRooms, double pricePerNight, long totalNights) {
+        return round2Decimal(BigDecimal.valueOf(pricePerNight)
+                .multiply(BigDecimal.valueOf(noOfRooms))
+                .multiply(BigDecimal.valueOf(totalNights)));
+    }
+
+    public BigDecimal calculateGstDecimal(BigDecimal accommodationCost, BigDecimal gstPercentage) {
+        return round2Decimal(accommodationCost.multiply(gstPercentage).divide(HUNDRED, 8, RoundingMode.HALF_UP));
     }
 
     @Override
     public double calculateTotalPayableAmount(double totalAccommodation, double totalGstAmount) {
-        return round2(totalAccommodation + convenienceFee + totalGstAmount);
+        return round2Decimal(BigDecimal.valueOf(totalAccommodation)
+                .add(BigDecimal.valueOf(totalGstAmount))
+                .add(CONVENIENCE_FEE)).doubleValue();
     }
 
     @Override
     public double calculateRoomTotalAmount(int noOfRooms, double pricePerNight, long totalNights) {
-        double accommodationCost = calculateAccommodationCost(noOfRooms, pricePerNight, totalNights);
-        double gstAmount = calculateGstAmount(accommodationCost, pricePerNight);
-        return round2(accommodationCost + gstAmount);
+        BigDecimal acc = calculateAccommodationDecimal(noOfRooms, pricePerNight, totalNights);
+        BigDecimal gst = calculateGstDecimal(acc, BigDecimal.valueOf(getGstPercentage(pricePerNight)));
+        return round2Decimal(acc.add(gst)).doubleValue();
     }
 
     @Override
     public double calculateAccommodationCost(int noOfRooms, double pricePerNight, long totalNights) {
-        return round2(noOfRooms * pricePerNight * totalNights);
+        return calculateAccommodationDecimal(noOfRooms, pricePerNight, totalNights).doubleValue();
     }
 
     @Override
     public double calculateGstAmount(double accommodationCost, double pricePerNight) {
-        double gstPercentage = getGstPercentage(pricePerNight);
-        return round2((accommodationCost * gstPercentage) / 100.0);
+        BigDecimal gstPct = BigDecimal.valueOf(getGstPercentage(pricePerNight));
+        return calculateGstDecimal(BigDecimal.valueOf(accommodationCost), gstPct).doubleValue();
     }
 
     @Override
     public double calculateGstAmountUsingCustomGst(double accommodationCost, double gstPercentage) {
-        return round2((accommodationCost * gstPercentage) / 100.0);
+        return calculateGstDecimal(BigDecimal.valueOf(accommodationCost), BigDecimal.valueOf(gstPercentage)).doubleValue();
     }
 
     @Override
     public double getGstPercentage(double pricePerNight) {
-        return pricePerNight > 7500 ? gst2 : gst1;
+        return BigDecimal.valueOf(pricePerNight).compareTo(GST_THRESHOLD) > 0
+                ? GST_HIGH.doubleValue()
+                : GST_LOW.doubleValue();
     }
 
     @Override

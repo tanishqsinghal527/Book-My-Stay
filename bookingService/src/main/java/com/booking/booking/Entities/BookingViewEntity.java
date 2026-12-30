@@ -12,6 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Immutable;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
@@ -21,7 +22,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @Immutable
 @Entity
-@Table(name = "BookingView")
+@Table(name = "booking_view")
 public class BookingViewEntity {
 
     @Id
@@ -63,5 +64,9 @@ public class BookingViewEntity {
     private double pricePerNight;
     private double gstPercentage;
     private double convenienceFee;
+
+    private BigDecimal lineAccommodationAmount;
+    private BigDecimal lineGstAmount;
+    private BigDecimal lineTotalAmount;
 
 }

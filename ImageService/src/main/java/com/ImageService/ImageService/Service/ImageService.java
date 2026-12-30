@@ -13,17 +13,18 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 @RequiredArgsConstructor
@@ -32,16 +33,19 @@ public class ImageService implements IImageService {
 
     private static final long MAX_FILE_SIZE_BYTES = 10L * 1024L * 1024L;
     private static final int MAX_DIMENSION = 10000;
-    private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
-            "image/jpeg",
-            "image/png",
-            "image/webp",
-            "image/gif"
+    private static final long MAX_PIXELS = 50_000_000L;
+
+    // Only advertise formats backed by standard Java 21 ImageIO readers (I03 — WebP omitted until plugin is added)
+    private static final Map<String, Set<String>> MIME_TO_READER_FORMATS = Map.of(
+            "image/jpeg", Set.of("jpeg", "jpg"),
+            "image/png", Set.of("png"),
+            "image/gif", Set.of("gif")
     );
 
     private final Cloudinary cloudinary;
     private final IImageUtility imageUtility;
     private final ImageRepo imageRepo;
+    private final PlatformTransactionManager transactionManager;
 
     private String getHash(MultipartFile file) {
         return imageUtility.calculateHash(file);
@@ -67,7 +71,9 @@ public class ImageService implements IImageService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Image file size exceeds 10MB limit");
         }
         String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
+        String normalizedMime = contentType != null ? contentType.toLowerCase(Locale.ROOT).trim() : "";
+        Set<String> expectedFormats = MIME_TO_READER_FORMATS.get(normalizedMime);
+        if (expectedFormats == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported image type: " + contentType);
         }
         byte[] bytes;
@@ -76,12 +82,31 @@ public class ImageService implements IImageService {
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to read uploaded image bytes", e);
         }
-        // Decode actual image bytes to reject spoofed MIME types (I03)
-        try {
-            BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0
-                    || decoded.getWidth() > MAX_DIMENSION || decoded.getHeight() > MAX_DIMENSION) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid image content or dimensions");
+        // Inspect actual format & dimensions via ImageReader BEFORE full bitmap decode (I03)
+        try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            if (iis == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid image content");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (!readers.hasNext()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unrecognized or invalid image bytes");
+            }
+            ImageReader reader = readers.next();
+            try {
+                String actualFormat = reader.getFormatName().toLowerCase(Locale.ROOT);
+                if (!expectedFormats.contains(actualFormat)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Image content format '" + actualFormat + "' does not match declared MIME type '" + normalizedMime + "'");
+                }
+                reader.setInput(iis, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                long pixels = (long) width * (long) height;
+                if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION || pixels > MAX_PIXELS) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Image dimensions exceed allowed limits");
+                }
+            } finally {
+                reader.dispose();
             }
         } catch (ResponseStatusException e) {
             throw e;
@@ -91,42 +116,46 @@ public class ImageService implements IImageService {
         return bytes;
     }
 
+    private record UploadClaimResult(boolean alreadyActive, ImageEntity entity) {
+    }
+
     @Override
-    @Transactional
     public UploadImageResDTO uploadImage(UploadImageReqDTO dto) {
         byte[] bytes = validateAndReadImage(dto);
         String normalizedUploadId = normalizeUploadId(dto.getUploadId());
         String fileHash = getHash(dto.getMultipartFile());
 
-        ImageEntity existing = imageRepo.findByFileHashAndUploadIdAndUploadType(
-                fileHash, normalizedUploadId, dto.getUploadType());
-        if (existing != null) {
-            if (existing.getStatus() == ImageStatusEnum.ACTIVE) {
-                return UploadImageResDTO.builder()
-                        .publicId(existing.getPublicId())
-                        .imageUrl(existing.getImageUrl())
-                        .build();
-            }
-            if (existing.getStatus() == ImageStatusEnum.PENDING) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "An identical upload is already in progress");
-            }
-        }
-
-        // Claim unique tuple before remote upload (I01)
-        String placeholderPublicId = "pending-" + UUID.randomUUID();
-        ImageEntity claimed;
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        UploadClaimResult claimResult;
         try {
-            claimed = imageRepo.saveAndFlush(ImageEntity.builder()
-                    .fileHash(fileHash)
-                    .uploadId(normalizedUploadId)
-                    .uploadType(dto.getUploadType())
-                    .publicId(placeholderPublicId)
-                    .imageUrl("")
-                    .status(ImageStatusEnum.PENDING)
-                    .build());
+            // Phase 1: short committed transaction claims unique (fileHash, uploadId, uploadType) tuple (I01, I02)
+            claimResult = tx.execute(status -> {
+                ImageEntity existing = imageRepo.findByFileHashAndUploadIdAndUploadType(
+                        fileHash, normalizedUploadId, dto.getUploadType());
+                if (existing != null) {
+                    if (existing.getStatus() == ImageStatusEnum.ACTIVE) {
+                        return new UploadClaimResult(true, existing);
+                    }
+                    if (existing.getStatus() == ImageStatusEnum.PENDING) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "An identical upload is already in progress");
+                    }
+                }
+                ImageEntity pending = imageRepo.saveAndFlush(ImageEntity.builder()
+                        .fileHash(fileHash)
+                        .uploadId(normalizedUploadId)
+                        .uploadType(dto.getUploadType())
+                        .publicId("pending-" + UUID.randomUUID())
+                        .imageUrl("")
+                        .status(ImageStatusEnum.PENDING)
+                        .build());
+                return new UploadClaimResult(false, pending);
+            });
         } catch (DataIntegrityViolationException ex) {
-            ImageEntity concurrent = imageRepo.findByFileHashAndUploadIdAndUploadType(
-                    fileHash, normalizedUploadId, dto.getUploadType());
+            // Read winner in a brand-new clean transaction, never reusing the failed persistence context (I01)
+            TransactionTemplate fresh = new TransactionTemplate(transactionManager);
+            fresh.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            ImageEntity concurrent = fresh.execute(s ->
+                    imageRepo.findByFileHashAndUploadIdAndUploadType(fileHash, normalizedUploadId, dto.getUploadType()));
             if (concurrent != null && concurrent.getStatus() == ImageStatusEnum.ACTIVE) {
                 return UploadImageResDTO.builder()
                         .publicId(concurrent.getPublicId())
@@ -136,21 +165,37 @@ public class ImageService implements IImageService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Concurrent identical upload detected", ex);
         }
 
+        if (claimResult != null && claimResult.alreadyActive()) {
+            return UploadImageResDTO.builder()
+                    .publicId(claimResult.entity().getPublicId())
+                    .imageUrl(claimResult.entity().getImageUrl())
+                    .build();
+        }
+
+        UUID claimedId = claimResult.entity().getId();
         String uploadedPublicId = null;
         try {
+            // Phase 2: remote upload strictly outside DB transaction (I02)
             Map<?, ?> data = cloudinary.uploader().upload(bytes, Map.of());
             uploadedPublicId = data.get("public_id").toString();
             String secureUrl = data.get("secure_url").toString();
-            claimed.setPublicId(uploadedPublicId);
-            claimed.setImageUrl(secureUrl);
-            claimed.setStatus(ImageStatusEnum.ACTIVE);
-            imageRepo.saveAndFlush(claimed);
+
+            // Phase 3: finalize record in a second committed transaction (I02)
+            String finalPublicId = uploadedPublicId;
+            tx.executeWithoutResult(status -> {
+                ImageEntity pending = imageRepo.findById(claimedId)
+                        .orElseThrow(() -> new IllegalStateException("Upload claim vanished: " + claimedId));
+                pending.setPublicId(finalPublicId);
+                pending.setImageUrl(secureUrl);
+                pending.setStatus(ImageStatusEnum.ACTIVE);
+                imageRepo.saveAndFlush(pending);
+            });
+
             return UploadImageResDTO.builder()
                     .imageUrl(secureUrl)
-                    .publicId(uploadedPublicId)
+                    .publicId(finalPublicId)
                     .build();
         } catch (Exception e) {
-            // Compensate remote asset if DB persistence failed after Cloudinary upload (I02)
             if (uploadedPublicId != null) {
                 try {
                     cloudinary.uploader().destroy(uploadedPublicId, Map.of());
@@ -158,7 +203,13 @@ public class ImageService implements IImageService {
                     log.error("Failed to clean up orphaned Cloudinary asset publicId={}", uploadedPublicId, cleanupEx);
                 }
             }
-            imageRepo.delete(claimed);
+            try {
+                TransactionTemplate cleanupTx = new TransactionTemplate(transactionManager);
+                cleanupTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                cleanupTx.executeWithoutResult(s -> imageRepo.deleteById(claimedId));
+            } catch (Exception dbCleanupEx) {
+                log.error("Failed to clean up pending DB image claim id={}", claimedId, dbCleanupEx);
+            }
             if (e instanceof IOException) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Image failed to upload", e);
             }
@@ -167,34 +218,41 @@ public class ImageService implements IImageService {
     }
 
     @Override
-    @Transactional
     public Map deleteImage(String publicId) {
         if (publicId == null || publicId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "publicId is required");
         }
         String trimmedPublicId = publicId.trim();
-        ImageEntity image = imageRepo.findByPublicId(trimmedPublicId);
-        if (image == null) {
-            throw new NotFoundException("Image with publicId " + trimmedPublicId + " not found");
-        }
-        // Mark DELETE_PENDING before remote call so validation stops accepting it (I02)
-        image.setStatus(ImageStatusEnum.DELETE_PENDING);
-        imageRepo.saveAndFlush(image);
-        try {
-            Map data = cloudinary.uploader().destroy(trimmedPublicId, Map.of());
-            Object result = data != null ? data.get("result") : null;
-            String resultStr = result != null ? result.toString() : "";
-            if (!"ok".equalsIgnoreCase(resultStr) && !"not found".equalsIgnoreCase(resultStr)) {
-                log.error("Unexpected Cloudinary destroy result '{}' for publicId={}", resultStr, trimmedPublicId);
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Unable to delete image from Cloudinary");
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        // Phase 1: commit DELETE_PENDING before remote call so validation stops accepting it immediately (I02)
+        UUID imageId = tx.execute(status -> {
+            ImageEntity image = imageRepo.findByPublicId(trimmedPublicId);
+            if (image == null) {
+                throw new NotFoundException("Image with publicId " + trimmedPublicId + " not found");
             }
-            imageRepo.delete(image);
-            return data;
-        } catch (ResponseStatusException e) {
-            throw e;
+            image.setStatus(ImageStatusEnum.DELETE_PENDING);
+            imageRepo.saveAndFlush(image);
+            return image.getId();
+        });
+
+        // Phase 2: remote destroy outside DB transaction (I02)
+        Map data;
+        try {
+            data = cloudinary.uploader().destroy(trimmedPublicId, Map.of());
         } catch (IOException e) {
-            log.error("Cloudinary delete failed for publicId={}", trimmedPublicId, e);
+            log.error("Cloudinary delete failed for publicId={}; row remains DELETE_PENDING for reconciliation", trimmedPublicId, e);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Unable to delete image", e);
         }
+        Object result = data != null ? data.get("result") : null;
+        String resultStr = result != null ? result.toString() : "";
+        if (!"ok".equalsIgnoreCase(resultStr) && !"not found".equalsIgnoreCase(resultStr)) {
+            log.error("Unexpected Cloudinary destroy result '{}' for publicId={}; row remains DELETE_PENDING", resultStr, trimmedPublicId);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Unable to delete image from Cloudinary");
+        }
+
+        // Phase 3: remove DB record in a second committed transaction (remote destroy already succeeded)
+        tx.executeWithoutResult(status -> imageRepo.deleteById(imageId));
+        return data;
     }
 }

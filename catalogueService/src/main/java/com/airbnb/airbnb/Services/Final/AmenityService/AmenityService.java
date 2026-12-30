@@ -9,6 +9,7 @@ import com.airbnb.airbnb.Enums.AmenityTypeEnums;
 import com.airbnb.airbnb.Events.OutboxService;
 import com.airbnb.airbnb.Exceptions.Exception.NotFoundException;
 import com.airbnb.airbnb.Repository.WriteRepositories.AmenityRepository;
+import com.airbnb.airbnb.Repository.WriteRepositories.PropertyRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ import java.util.UUID;
 public class AmenityService implements IAmenityService {
 
     private final AmenityRepository amenityRepository;
+    private final PropertyRepository propertyRepository;
     private final OutboxService outboxService;
 
     @Override
@@ -104,7 +106,14 @@ public class AmenityService implements IAmenityService {
         }
         amenityRepository.delete(amenity);
         for (UUID propertyId : affectedPropertyIds) {
-            outboxService.enqueueDurableCacheAndSearchSync(propertyId, false, null);
+            Long version = propertyRepository.findByIdForUpdate(propertyId)
+                    .map(p -> {
+                        p.bumpVersion();
+                        propertyRepository.save(p);
+                        return p.getDataVersion();
+                    })
+                    .orElse(null);
+            outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, version);
         }
         return "Amenity Deleted Successfully";
     }

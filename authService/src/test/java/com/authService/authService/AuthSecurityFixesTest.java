@@ -58,21 +58,41 @@ class AuthSecurityFixesTest {
     }
 
     @Test
-    void duplicateRegistrationMapsToConflictAndNormalizesEmail() {
+    void duplicateRegistrationMapsToConflictAndNormalizesEmailWithLocaleRoot() {
         UserRepo userRepo = mock(UserRepo.class);
         PasswordEncoder encoder = mock(PasswordEncoder.class);
         RegisterService service = new RegisterService(userRepo, encoder, createJwtUtil(), mock(AuthenticationManager.class));
 
-        when(userRepo.findByEmail("riya@example.com")).thenReturn(Optional.empty());
-        when(encoder.encode("secret123")).thenReturn("hashed");
-        when(userRepo.saveAndFlush(any(UserEntity.class))).thenThrow(new DataIntegrityViolationException("duplicate"));
+        java.util.Locale originalLocale = java.util.Locale.getDefault();
+        try {
+            // Turkish locale turns 'I'.toLowerCase() into dotless 'ı' unless Locale.ROOT is used (A01)
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+            when(userRepo.findByEmail("irina@example.com")).thenReturn(Optional.empty());
+            when(encoder.encode("secret123")).thenReturn("hashed");
+            when(userRepo.saveAndFlush(any(UserEntity.class))).thenThrow(new DataIntegrityViolationException("uk_user_email"));
 
-        RegisterUserReqDTO dto = RegisterUserReqDTO.builder()
-                .firstName("Riya").lastName("Verma").email("  RIYA@Example.COM ")
-                .password("secret123").build();
+            RegisterUserReqDTO dto = RegisterUserReqDTO.builder()
+                    .firstName("Irina").lastName("Verma").email("  IRINA@Example.COM ")
+                    .password("secret123").build();
 
-        assertThrows(InvalidException.class, () -> service.registerUser(dto));
-        verify(userRepo).findByEmail("riya@example.com");
+            assertThrows(com.authService.authService.Exceptions.ConflictException.class, () -> service.registerUser(dto));
+            verify(userRepo).findByEmail("irina@example.com");
+
+            // HTTP handler maps ConflictException -> 409 and InvalidException -> 400 (A01)
+            com.authService.authService.Exceptions.GlobalExceptionHandler handler =
+                    new com.authService.authService.Exceptions.GlobalExceptionHandler();
+            assertEquals(HttpStatus.CONFLICT, handler.handleConflictException(
+                    new com.authService.authService.Exceptions.ConflictException("dup")).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST, handler.handleInvalidException(
+                    new com.authService.authService.Exceptions.InvalidException("bad")).getStatusCode());
+
+            // Unrelated DataIntegrityViolationException must NOT be mislabeled as duplicate email
+            when(userRepo.saveAndFlush(any(UserEntity.class)))
+                    .thenThrow(new DataIntegrityViolationException("column password cannot be null"));
+            assertThrows(DataIntegrityViolationException.class, () -> service.registerUser(dto));
+        } finally {
+            java.util.Locale.setDefault(originalLocale);
+        }
     }
 
     @Test

@@ -29,6 +29,12 @@ public interface BookingRepo extends JpaRepository<BookingEntity, UUID> {
             @Param("now") Instant now,
             Pageable pageable);
 
+    @Query("SELECT b.id FROM BookingEntity b WHERE b.bookingStatus = :status AND b.reservedUntil IS NULL AND b.createdAt < :beforeDate ORDER BY b.createdAt ASC")
+    List<UUID> findLegacyReservedBookingIdsWithoutDeadline(
+            @Param("status") BookingStatusEnums status,
+            @Param("beforeDate") LocalDate beforeDate,
+            Pageable pageable);
+
     Optional<BookingEntity> findByGuestIdAndIdempotencyKey(UUID guestId, String idempotencyKey);
 
     List<BookingEntity> findByBookingStatusAndCreatedAtBefore(BookingStatusEnums status, LocalDate date);

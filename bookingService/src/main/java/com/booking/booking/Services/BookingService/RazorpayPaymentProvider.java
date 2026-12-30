@@ -6,6 +6,9 @@ import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+import java.util.Optional;
+
 @Service
 @Slf4j
 public class RazorpayPaymentProvider implements PaymentProvider {
@@ -71,16 +74,58 @@ public class RazorpayPaymentProvider implements PaymentProvider {
 
     @Override
     public String createRefund(String paymentId, long amountInPaise, String idempotencyKey) {
+        return createRefundDetailed(paymentId, amountInPaise, idempotencyKey).providerRefundId();
+    }
+
+    @Override
+    public RefundResult createRefundDetailed(String paymentId, long amountInPaise, String idempotencyKey) {
         try {
             JSONObject refundReq = new JSONObject();
             refundReq.put("amount", amountInPaise);
+            refundReq.put("receipt", idempotencyKey);
             JSONObject notes = new JSONObject();
             notes.put("idempotency_key", idempotencyKey);
             refundReq.put("notes", notes);
             Refund refund = client().payments.refund(paymentId, refundReq);
-            return refund.get("id").toString();
+            String id = refund.get("id").toString();
+            Object statusObj = refund.get("status");
+            String status = statusObj != null ? statusObj.toString() : "pending";
+            return new RefundResult(id, status);
         } catch (RazorpayException e) {
             throw new RuntimeException("Failed to create Razorpay refund for payment " + paymentId, e);
+        }
+    }
+
+    @Override
+    public Optional<RefundResult> findRefundByIdempotencyKey(String paymentId, String idempotencyKey) {
+        try {
+            List<Refund> refunds = client().payments.fetchAllRefunds(paymentId);
+            for (Refund r : refunds) {
+                Object receipt = r.has("receipt") ? r.get("receipt") : null;
+                Object notesObj = r.has("notes") ? r.get("notes") : null;
+                String noteKey = null;
+                if (notesObj instanceof JSONObject notes && notes.has("idempotency_key")) {
+                    noteKey = String.valueOf(notes.get("idempotency_key"));
+                }
+                if (idempotencyKey.equals(String.valueOf(receipt)) || idempotencyKey.equals(noteKey)) {
+                    String status = r.has("status") ? String.valueOf(r.get("status")) : "pending";
+                    return Optional.of(new RefundResult(String.valueOf(r.get("id")), status));
+                }
+            }
+            return Optional.empty();
+        } catch (RazorpayException e) {
+            throw new RuntimeException("Failed to reconcile Razorpay refunds for payment " + paymentId, e);
+        }
+    }
+
+    @Override
+    public Optional<RefundResult> fetchRefund(String paymentId, String providerRefundId) {
+        try {
+            Refund r = client().payments.fetchRefund(paymentId, providerRefundId);
+            String status = r.has("status") ? String.valueOf(r.get("status")) : "pending";
+            return Optional.of(new RefundResult(String.valueOf(r.get("id")), status));
+        } catch (RazorpayException e) {
+            throw new RuntimeException("Failed to fetch Razorpay refund " + providerRefundId, e);
         }
     }
 }

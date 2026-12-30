@@ -46,13 +46,15 @@ public class DeleteProperty implements IStep {
         List<RoomEntity> rooms = property.getRooms() != null ? new ArrayList<>(property.getRooms()) : List.of();
         Set<String> imagePublicIdsToDelete = imageCleanupService.collectPropertyAndRoomImagePublicIds(property);
 
+        property.bumpVersion();
+        long deleteVersion = property.getDataVersion() != null ? property.getDataVersion() : 1L;
         propertyRepository.delete(property);
 
         for (String publicId : imagePublicIdsToDelete) {
             outboxService.enqueueImageDeletion(publicId);
         }
         deleteRoomFromAvailabilityProduceEvent(propertyId, rooms);
-        outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, property.getDataVersion());
+        outboxService.enqueueDurableCacheAndSearchSync(propertyId, true, deleteVersion);
         return true;
     }
 

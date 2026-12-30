@@ -28,4 +28,14 @@ public interface RoomAvailabilityRepo extends JpaRepository<RoomAvailabilityEnti
     @Query("UPDATE RoomAvailabilityEntity r SET r.activeStatus = :activeStatus WHERE r.roomId = :roomId")
     int updateActiveStatusByRoomId(@Param("roomId") UUID roomId,
                                    @Param("activeStatus") ActiveStatusEnums activeStatus);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = "INSERT INTO available_rooms (id, created_at, updated_at, room_id, total_no_of_rooms, active_status, last_applied_version) " +
+            "VALUES (:id, CURDATE(), CURDATE(), :roomId, :totalNoOfRooms, :activeStatus, :lastAppliedVersion) " +
+            "ON DUPLICATE KEY UPDATE total_no_of_rooms = total_no_of_rooms", nativeQuery = true)
+    int insertIgnoreMaster(@Param("id") UUID id,
+                           @Param("roomId") UUID roomId,
+                           @Param("totalNoOfRooms") int totalNoOfRooms,
+                           @Param("activeStatus") String activeStatus,
+                           @Param("lastAppliedVersion") long lastAppliedVersion);
 }

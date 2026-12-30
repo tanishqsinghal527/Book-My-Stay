@@ -115,7 +115,9 @@ public class UserMapper implements IUserMapper {
         }
         List<UserRoomDTO> rooms=new ArrayList<>();
         for(RedisDetailedRoomDTO room : dto.getRooms()){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
+            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
                 rooms.add(toUserRoomDTO(room));
             }
         }
@@ -217,7 +219,9 @@ public class UserMapper implements IUserMapper {
         }
         List<UserRoomDTO> rooms=new ArrayList<>();
         for(RoomEntity room : property.getRooms()){
-            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE) {
+            if(room.getRoomVerificationStatus()== VerificationStatusEnums.VERIFIED
+                    && room.getActiveStatusEnums()== ActiveStatusEnums.ACTIVE
+                    && room.getPricePerNight() > 0) {
                 rooms.add(toUserRoomDTO(room));
             }
         }

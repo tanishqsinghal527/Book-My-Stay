@@ -1,8 +1,33 @@
-version: "3.8"
 networks:
   communication-channel:
     driver: bridge
+
 services:
+  kafka:
+    image: apache/kafka:3.9.0
+    profiles: ["infra"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    networks:
+      - communication-channel
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     profiles: ["infra"]
@@ -15,6 +40,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.2.6
     profiles: ["infra"]
@@ -25,6 +51,12 @@ services:
       - communication-channel
     ports:
       - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
   Auth-Service:
     build: ./authService
     extra_hosts:
@@ -39,6 +71,7 @@ services:
       - communication-channel
     ports:
       - "3000:8080"
+
   Catalogue-Service:
     build: ./catalogueService
     extra_hosts:
@@ -57,6 +90,7 @@ services:
       - communication-channel
     ports:
       - "3001:8081"
+
   Booking-Service:
     build: ./bookingService
     extra_hosts:
@@ -70,6 +104,7 @@ services:
       - communication-channel
     ports:
       - "3002:8082"
+
   Image-Service:
     build: ./ImageService
     extra_hosts:

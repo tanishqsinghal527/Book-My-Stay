@@ -176,21 +176,51 @@ public class PropertyReadService implements IPropertyReadService {
 
     @Override
     public List<UserPropertyDTO> searchProperty(SearchPropertyDTO dto) {
-        log.info("req came");
-        List<UUID> propertyIds=elasticSearchService.searchProperty(dto);
-        if(propertyIds==null){
+        List<UUID> propertyIds = elasticSearchService.searchProperty(dto);
+        if (propertyIds == null || propertyIds.isEmpty()) {
             return List.of();
         }
-        log.info("property with id's: "+propertyIds+" found in elastic search");
-        List<UserPropertyDTO> properties=new ArrayList<>();
-        for(UUID propertyId:propertyIds){
-           UserPropertyDTO propertyDTO=userPropertyDTO(propertyId);
-           if(propertyDTO!=null){
-               properties.add(propertyDTO);
-           }
+        // Batch Redis reads first, then batch-load only cache misses from MySQL (C10)
+        java.util.Map<UUID, RedisPropertyDetailedDTO> cached = redisService.getPropertiesByIds(propertyIds);
+        List<UUID> missIds = new ArrayList<>();
+        java.util.Map<UUID, UserPropertyDTO> resolved = new HashMap<>();
+        for (UUID propertyId : propertyIds) {
+            RedisPropertyDetailedDTO hit = cached != null ? cached.get(propertyId) : null;
+            if (hit != null) {
+                if (hit.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED
+                        && hit.getPropertyStatus() == ActiveStatusEnums.ACTIVE) {
+                    UserPropertyDTO mapped = userMapper.toUserPropertyDTO(hit);
+                    if (mapped != null) {
+                        resolved.put(propertyId, mapped);
+                        continue;
+                    }
+                }
+                redisService.deletePropertyById(propertyId);
+            }
+            missIds.add(propertyId);
         }
-        log.info("List {}",properties);
-        return properties;
+        if (!missIds.isEmpty()) {
+            List<PropertyEntity> dbProperties = propertyRepository.findAllById(missIds);
+            for (PropertyEntity dbProp : dbProperties) {
+                if (dbProp.getPropertyVerificationStatus() == VerificationStatusEnums.VERIFIED
+                        && dbProp.getPropertyStatus() == ActiveStatusEnums.ACTIVE) {
+                    UserPropertyDTO mapped = userMapper.toUserPropertyDTO(dbProp);
+                    if (mapped != null) {
+                        resolved.put(dbProp.getId(), mapped);
+                        addToKafka(dbProp);
+                    }
+                }
+            }
+        }
+        // Preserve Elasticsearch hit ordering
+        List<UserPropertyDTO> ordered = new ArrayList<>();
+        for (UUID propertyId : propertyIds) {
+            UserPropertyDTO item = resolved.get(propertyId);
+            if (item != null) {
+                ordered.add(item);
+            }
+        }
+        return ordered;
     }
 
     @Override

@@ -1,5 +1,67 @@
--- catalogueDb (catalogueService) — clean install & safe upgrade migration (MySQL 8+)
--- Preserves all existing rows and pending outbox events.
+-- catalogueDb (catalogueService) — clean install & safe idempotent upgrade migration (MySQL 8+)
+-- Safe to run on empty schemas or existing pre-migration databases. Preserves all rows and pending outbox events.
+
+CREATE TABLE IF NOT EXISTS property (
+    id BINARY(16) NOT NULL PRIMARY KEY,
+    created_at DATE NULL,
+    updated_at DATE NULL,
+    host_id BINARY(16) NULL,
+    property_type VARCHAR(64) NULL,
+    property_name VARCHAR(255) NULL,
+    licence_num VARCHAR(255) NULL,
+    licence_expiry_date DATE NULL,
+    property_description TEXT NULL,
+    check_in_time TIME NULL,
+    check_out_time TIME NULL,
+    thumbnail_imageurl VARCHAR(500) NULL,
+    thumbnail_image_public_id VARCHAR(255) NULL,
+    licence_image_url VARCHAR(500) NULL,
+    licence_image_public_id VARCHAR(255) NULL,
+    avg_rating DOUBLE NOT NULL DEFAULT 0,
+    property_status VARCHAR(32) NULL,
+    property_verification_status VARCHAR(32) NULL,
+    data_version BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS room (
+    id BINARY(16) NOT NULL PRIMARY KEY,
+    created_at DATE NULL,
+    updated_at DATE NULL,
+    property_id BINARY(16) NULL,
+    room_type VARCHAR(64) NULL,
+    max_adults INT NOT NULL DEFAULT 0,
+    max_children INT NOT NULL DEFAULT 0,
+    max_infants INT NOT NULL DEFAULT 0,
+    no_of_bedrooms INT NOT NULL DEFAULT 0,
+    no_of_bathrooms INT NOT NULL DEFAULT 0,
+    room_description TEXT NULL,
+    no_of_rooms INT NOT NULL DEFAULT 0,
+    price_per_night DOUBLE NOT NULL DEFAULT 0,
+    room_thumbnail_imageurl VARCHAR(500) NULL,
+    room_thumbnail_image_public_id VARCHAR(255) NULL,
+    room_verification_status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+    active_status_enums VARCHAR(32) NULL,
+    room_version BIGINT NOT NULL DEFAULT 0,
+    confirmed_stock INT NULL,
+    requested_stock INT NULL,
+    pending_stock_version BIGINT NULL,
+    confirmed_stock_version BIGINT NULL,
+    stock_sync_status VARCHAR(32) NOT NULL DEFAULT 'SYNCED',
+    last_stock_error VARCHAR(500) NULL,
+    CONSTRAINT uk_room_property_type UNIQUE (property_id, room_type)
+);
+
+CREATE TABLE IF NOT EXISTS registration_step_status_entity (
+    id BINARY(16) NOT NULL PRIMARY KEY,
+    created_at DATE NULL,
+    updated_at DATE NULL,
+    registration_type VARCHAR(32) NOT NULL,
+    registration_id BINARY(16) NOT NULL,
+    registration_step VARCHAR(64) NOT NULL,
+    classifier_id BINARY(16) NOT NULL,
+    registration_step_status_enum VARCHAR(32) NOT NULL,
+    CONSTRAINT uk_reg_step UNIQUE (registration_type, registration_id, registration_step, classifier_id)
+);
 
 CREATE TABLE IF NOT EXISTS outbox_events (
     id BINARY(16) NOT NULL PRIMARY KEY,
@@ -18,10 +80,20 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     locked_at DATETIME(6) NULL,
     locked_by VARCHAR(255) NULL,
     claim_token BINARY(16) NULL,
-    published_at DATETIME(6) NULL
+    published_at DATETIME(6) NULL,
+    CONSTRAINT uk_outbox_event_id UNIQUE (event_id),
+    INDEX idx_outbox_status_next_attempt (status, next_attempt_at),
+    INDEX idx_outbox_status_locked_at (status, locked_at),
+    INDEX idx_outbox_published_at (published_at)
 );
 
--- Upgrade path for pre-existing outbox_events tables (idempotent column checks)
+CREATE TABLE IF NOT EXISTS processed_kafka_events (
+    event_id BINARY(16) NOT NULL PRIMARY KEY,
+    topic VARCHAR(255) NOT NULL,
+    processed_at DATETIME(6) NOT NULL
+);
+
+DROP PROCEDURE IF EXISTS upgrade_catalogue_schema;
 DELIMITER //
 CREATE PROCEDURE upgrade_catalogue_schema()
 BEGIN
@@ -75,6 +147,15 @@ BEGIN
     ALTER TABLE room ADD COLUMN confirmed_stock INT NULL;
   END IF;
   UPDATE room SET confirmed_stock = no_of_rooms WHERE confirmed_stock IS NULL;
+  IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'room' AND COLUMN_NAME = 'requested_stock') THEN
+    ALTER TABLE room ADD COLUMN requested_stock INT NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'room' AND COLUMN_NAME = 'pending_stock_version') THEN
+    ALTER TABLE room ADD COLUMN pending_stock_version BIGINT NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'room' AND COLUMN_NAME = 'confirmed_stock_version') THEN
+    ALTER TABLE room ADD COLUMN confirmed_stock_version BIGINT NULL;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'room' AND COLUMN_NAME = 'stock_sync_status') THEN
     ALTER TABLE room ADD COLUMN stock_sync_status VARCHAR(32) NOT NULL DEFAULT 'SYNCED';
   END IF;
@@ -98,9 +179,3 @@ DELIMITER ;
 
 CALL upgrade_catalogue_schema();
 DROP PROCEDURE IF EXISTS upgrade_catalogue_schema;
-
-CREATE TABLE IF NOT EXISTS processed_kafka_events (
-    event_id BINARY(16) NOT NULL PRIMARY KEY,
-    topic VARCHAR(255) NOT NULL,
-    processed_at DATETIME(6) NOT NULL
-);

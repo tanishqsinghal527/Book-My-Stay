@@ -43,7 +43,9 @@ public class PropertyService implements IPropertyService {
         List<UUID> unavailableRoomIds =new ArrayList<>();
         for(UUID roomId:requestedRooms.keySet()){
             RoomResDTO room=requestedRooms.get(roomId);
-            if(room.getRoomVerificationStatus()!= VerificationStatusEnums.VERIFIED || room.getActiveStatusEnums()!= ActiveStatusEnums.ACTIVE){
+            if(room.getRoomVerificationStatus()!= VerificationStatusEnums.VERIFIED
+                    || room.getActiveStatusEnums()!= ActiveStatusEnums.ACTIVE
+                    || room.getPricePerNight() <= 0){
                 unavailableRoomIds .add(room.getRoomId());
             }
         }
